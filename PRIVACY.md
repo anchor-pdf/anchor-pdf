@@ -25,7 +25,7 @@ Whoever hosts the site (for example GitHub Pages) receives the normal request fo
 
 ## Questions
 
-Questions about privacy, or about anything in this policy: e-mail [mihai9m@gmail.com](mailto:mihai9m@gmail.com).
+Questions about privacy, or about anything in this policy: e-mail [support@fairdocks.com](mailto:support@fairdocks.com).
 
 ## Changes
 

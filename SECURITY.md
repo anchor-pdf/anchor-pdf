@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-Please report security problems privately, through GitHub's **Report a vulnerability** button in the *Security* tab of this repository, rather than in a public issue. Without a GitHub account, e-mail [mihai9m@gmail.com](mailto:mihai9m@gmail.com) instead. Include the steps or a file that shows the problem. You will get an answer as soon as possible, and credit if you want it.
+Please report security problems privately, through GitHub's **Report a vulnerability** button in the *Security* tab of this repository, rather than in a public issue. Without a GitHub account, e-mail [support@fairdocks.com](mailto:support@fairdocks.com) instead. Include the steps or a file that shows the problem. You will get an answer as soon as possible, and credit if you want it.
 
 ## How the app protects you
 

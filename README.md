@@ -45,7 +45,7 @@ Undo and redo cover everything you add, page changes and rotations. Large files 
 
 ## Problems, questions and ideas
 
-Use **Report a problem** or **Ask a question or suggest an idea** in the app's ⋯ menu: they open a ready-made form in this repository's [Issues](https://github.com/anchor-pdf/anchor-pdf/issues), with the app version, browser and system filled in. Nothing from your PDF is sent. Please don't attach PDFs with private information. No GitHub account? E-mail [mihai9m@gmail.com](mailto:mihai9m@gmail.com). Security problems: see [SECURITY.md](SECURITY.md).
+Use **Report a problem** or **Ask a question or suggest an idea** in the app's ⋯ menu: they open a ready-made form in this repository's [Issues](https://github.com/anchor-pdf/anchor-pdf/issues), with the app version, browser and system filled in. Nothing from your PDF is sent. Please don't attach PDFs with private information. No GitHub account? E-mail [support@fairdocks.com](mailto:support@fairdocks.com). Security problems: see [SECURITY.md](SECURITY.md).
 
 ## Privacy, and how to check it
 
@@ -59,7 +59,7 @@ To verify: open your browser's developer tools (F12, or Ctrl+Shift+I; the ⋯ me
 
 ## Use it
 
-- **Online:** the GitHub Pages site of this repository (see *Deploy* below).
+- **Online:** [anchor.fairdocks.com](https://anchor.fairdocks.com), the GitHub Pages site of this repository (see *Deploy* below).
 - **As an app:** open the site in Edge or Chrome and choose *Install* in the address bar or menu. It then opens in its own window and works offline.
 - **As your PDF viewer on Windows:** in Edge or Chrome, choose ⋯ › *Use it as your PDF viewer* › **Make Anchor PDF my PDF app**. It installs the app if needed and opens Windows' own *Default apps* page, where you type *.pdf*, click the app shown and pick Anchor PDF. Windows lets only you choose a default app (since 2024 it even blocks scripts from changing the PDF setting), so those last clicks are yours. The installed app also offers this once when it first opens. By hand: right-click a PDF in File Explorer, choose *Open with* › *Choose another app* › *Anchor PDF* and tick *Always*. A double-click then opens PDFs in Anchor PDF, and Ctrl+S saves back into the same file. Firefox can pin web apps to the taskbar but cannot make them open files, so use Edge for this.
 - **On your own computer:** see *Run locally*.

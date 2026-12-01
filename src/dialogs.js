@@ -9,9 +9,9 @@ import { ensureFont, cssFamily } from "./fonts.js";
 import { startPlacing, scrollToPage } from "./viewer.js";
 import { compactRanges, selectedKeys } from "./organize.js";
 
-export const APP_VERSION = "1.17.0";
+export const APP_VERSION = "1.17.1";
 // where people without a GitHub account can write (help, support, privacy questions)
-export const SUPPORT_EMAIL = "mihai9m@gmail.com";
+export const SUPPORT_EMAIL = "support@fairdocks.com";
 export const SOURCE_URL = "https://github.com/anchor-pdf/anchor-pdf";
 // The commit this copy was built from; the publish workflow fills it in.
 export const BUILD = "dev";
