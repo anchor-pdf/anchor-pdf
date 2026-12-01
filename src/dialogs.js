@@ -9,7 +9,7 @@ import { ensureFont, cssFamily } from "./fonts.js";
 import { startPlacing, scrollToPage } from "./viewer.js";
 import { compactRanges, selectedKeys } from "./organize.js";
 
-export const APP_VERSION = "1.17.1";
+export const APP_VERSION = "1.17.2";
 // where people without a GitHub account can write (help, support, privacy questions)
 export const SUPPORT_EMAIL = "support@fairdocks.com";
 export const SOURCE_URL = "https://github.com/anchor-pdf/anchor-pdf";
@@ -753,7 +753,7 @@ export function aboutDialog() {
     title: t("About Anchor PDF"),
     wide: true,
     body: h("div", { class: "options about" },
-      h("p", {}, h("strong", {}, t("Anchor PDF {APP_VERSION}", { APP_VERSION })), t(" is a free, open-source PDF editor that runs entirely in your browser. Made in Belgium.")),
+      h("p", {}, h("strong", {}, t("Anchor PDF {APP_VERSION}", { APP_VERSION })), t(" is a free, open-source PDF editor that runs entirely in your browser.")),
       h("div", { class: "note-box" }, h("strong", {}, t("Your files stay on your device. ")), t("They are opened, changed and saved by this page on your own computer or phone. The page's security policy only lets it load its own files and blocks every connection to other servers. You can check this yourself: open your browser's developer tools, go to the Network tab, and watch nothing leave while you work.")),
       h("dl", {},
         h("dt", {}, t("Version")), h("dd", {}, APP_VERSION, BUILD === "dev" ? null : [" · ", h("a", { href: SOURCE_OF_BUILD, target: "_blank", rel: "noopener" }, t("build {build}", { build: BUILD }))]),

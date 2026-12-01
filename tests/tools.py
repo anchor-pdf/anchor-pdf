@@ -291,7 +291,7 @@ with sync_playwright() as p:
     panel = page.inner_text("#sidepanel")
     check("Hidden under boxes" in panel and "4250 EUR per month" in panel and "Old price 900 EUR" in panel, "Safe to send finds text hidden under boxes")
     check("Jan Peeters" in panel and "GPS location" in panel and "notes.txt" in panel and "1 script" in panel and "earlier version" in panel, "it finds the author, a photo's GPS, the attachment, the script and an earlier version")
-    check("Bank account numbers (IBAN) (1)" in panel and "Belgian national register numbers (1)" in panel and "Phone numbers (1)" in panel, "it lists personal details on the pages")
+    check("Bank account numbers (IBAN) (1)" in panel and "National ID numbers (1)" in panel and "Phone numbers (1)" in panel, "it lists personal details on the pages")
     page.click("#sidepanel details.safe-more summary")
     more = page.inner_text("#sidepanel details.safe-more")
     check("Page 1" in more and "Apple iPhone 15" in more and "GPS position: 48.85833, 2.29444" in more, f"Show the details lists each photo's page, camera and GPS position ({more[:120]!r})")

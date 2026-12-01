@@ -12,7 +12,7 @@ import { busy, canSaveAs } from "./dialogs.js";
 // often meant to be there (your own contact details on a letter), so those start unticked.
 const KINDS = {
   iban: [t("Bank account numbers (IBAN)"), true],
-  national: [t("Belgian national register numbers"), true],
+  national: [t("National ID numbers"), true],
   card: [t("Payment card numbers"), true],
   company: [t("Company and VAT numbers"), false],
   email: [t("E-mail addresses"), false],
@@ -57,7 +57,7 @@ const TITLES = { covered: t("Text hidden under boxes"), hidden: t("Hidden inform
 const INTROS = {
   covered: t("Black or white boxes drawn over text often only cover it: the words stay in the file and can be copied out. This finds them and removes them for real, while the page keeps its look."),
   hidden: t("A PDF can carry more than you see: who made it, earlier versions, GPS locations in photos, scripts, attachments. This shows what is there and removes it in a clean copy."),
-  personal: t("Bank account, national register, card and company numbers, e-mail addresses and phone numbers on the pages. Tick what should go, black it out, then save."),
+  personal: t("Bank account, national ID, card and company numbers, e-mail addresses and phone numbers on the pages. Tick what should go, black it out, then save."),
 };
 
 export function safeDialog({ show = null, open = null, focus = null } = {}) {
@@ -187,7 +187,7 @@ export function safeDialog({ show = null, open = null, focus = null } = {}) {
           }),
           h("button", { type: "button", class: "secondary", onclick: markHits }, icon("redact", 18), t("Black out the ticked ones")),
         ]
-      : [h("p", { class: "clear" }, icon("check", 14), t(" No bank account, national register, card or company numbers, e-mail addresses or phone numbers found on the pages."))];
+      : [h("p", { class: "clear" }, icon("check", 14), t(" No bank account, national ID, card or company numbers, e-mail addresses or phone numbers found on the pages."))];
 
     // Size
     const limit = h("select", { "aria-label": t("Size limit"), onchange: (e) => { opts.limit = Number(e.target.value); } },

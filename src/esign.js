@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Sign with an eID card (Belgian eID and other European cards) through Web eID: a free, open-source
+// Sign with a European eID card through Web eID: a free, open-source
 // browser extension and app (https://web-eid.eu, MIT licence) that lets a web page ask the card
 // for a signature. Web eID shows which website asks; the PIN is typed in a separate PIN window (for
-// Belgian cards, the one of the official Belgian eID software, which Web eID uses to reach the card).
+// some cards, the one of the card issuer's own eID software, which Web eID uses to reach the card).
 // The PDF never leaves this device. The talking to Web eID below follows its library web-eid.js (MIT,
 // Estonian Information System Authority). The signature itself is built in pades.js.
 import { t, tn } from "./i18n.js";
@@ -16,7 +16,6 @@ import { signPdf, signerName, pickAlgorithm, b64 } from "./pades.js";
 import { readCertificate } from "./asn1.js";
 
 export const WEB_EID_URL = "https://web-eid.eu/";
-export const BELGIAN_EID_URL = "https://eid.belgium.be/en";
 
 /* ---------- Web eID: messages to and from the extension ---------- */
 
@@ -82,7 +81,7 @@ function explain(err) {
     case "ERR_WEBEID_USER_CANCELLED": return t("Cancelled in the Web eID window.");
     case "ERR_WEBEID_USER_TIMEOUT": return t("Web eID waited too long for the card or the PIN. Try again.");
     case "ERR_WEBEID_VERSION_MISMATCH": case "ERR_WEBEID_VERSION_INVALID": return t("Web eID needs an update: install the latest version from its website.");
-    case "ERR_WEBEID_NATIVE_FATAL": return t("Web eID could not use the card: ") + err.message + ". Check that the card is in the reader and that the Belgian eID software is installed.";
+    case "ERR_WEBEID_NATIVE_FATAL": return t("Web eID could not use the card: ") + err.message + t(". Check that the card is in the reader and that the eID software for your card is installed.");
     case "ERR_WEBEID_ACTION_PENDING": return t("Web eID is still busy: finish or close its window first.");
     default: return err?.message || String(err);
   }
@@ -118,8 +117,8 @@ export function esignDialog({ openSigned }) {
       h("summary", {}, t("What you need, once")),
       h("ul", {},
         h("li", {}, t("A card reader (USB) with your eID card in it.")),
-        h("li", {}, t("The Belgian eID software from "), h("a", { href: BELGIAN_EID_URL, target: "_blank", rel: "noopener" }, "eid.belgium.be"), t(" (you may have it already). Web eID uses it to reach a Belgian card, and it asks for the PIN.")),
-        h("li", {}, t("Web eID: free and open source, made for EU eID cards, the Belgian one included. Install it from "), h("a", { href: WEB_EID_URL, target: "_blank", rel: "noopener" }, "web-eid.eu"), t(", turn on its extension when the browser asks, and restart the browser.")),
+        h("li", {}, t("The eID software of the country that issued your card, if it has one (you may have it already). Web eID uses it to reach the card, and it asks for the PIN.")),
+        h("li", {}, t("Web eID: free and open source, made for European eID cards. Install it from "), h("a", { href: WEB_EID_URL, target: "_blank", rel: "noopener" }, "web-eid.eu"), t(", turn on its extension when the browser asks, and restart the browser.")),
         h("li", {}, t("Works in Edge, Chrome and Firefox. Kids-ID cards cannot sign.")))));
   body.addEventListener("change", () => {
     flow.visible = whereVisible.checked;
