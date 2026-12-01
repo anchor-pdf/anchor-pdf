@@ -31,10 +31,10 @@ LABELS = "[...document.querySelectorAll('#rail button .lbl')].map((s) => s.textC
 # Write a document: every label, button and option, and whether any of them is cut off
 WRITER = """(() => { const d = document.querySelector('dialog.writer');
   const txt = (els) => [...els].map((e) => (e.getAttribute('aria-label') || e.textContent).trim()).filter(Boolean);
-  return [...txt(d.querySelectorAll('.wr-bar button, .wr-style option, .wr-head h2, .wr-head button')),
-    ...txt(d.querySelectorAll('.wr-side h3, .wr-field > span, .wr-side label.check, .wr-side button, .wr-side small, .wr-kept'))]; })()"""
+  return [...txt(d.querySelectorAll('.wr-head button, .wr-kept, .wr-ribbon button, .wr-grp-label, .wr-ribbon label.check')),
+    d.querySelector('#wrTitle').placeholder, d.querySelector('.wr-author').placeholder]; })()"""
 WRITER_CUT = """(() => { const d = document.querySelector('dialog.writer');
-  return [...d.querySelectorAll('.wr-head button, .wr-side button, .wr-side label, .wr-side select, .wr-style')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.trim().slice(0, 30))
+  return [...d.querySelectorAll('.wr-head button, .wr-ribbon button, .wr-ribbon label, .wr-ribbon select, .wr-grp-label, .wr-tile span')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.trim().slice(0, 30))
     .concat(d.scrollWidth > innerWidth ? ['the dialog is wider than the window'] : []); })()"""
 
 with sync_playwright() as p:
@@ -57,11 +57,11 @@ with sync_playwright() as p:
         if lang == "en":
             english_writer = set(writer)
         else:
-            same = [x for x in writer if x in english_writer and x not in ("Link", "Document", "Font")]  # the same word in some languages
+            same = [x for x in writer if x in english_writer and x not in ("Link", "Document", "Font", "Styles", "Page")]  # the same word in some languages
             check(not same, f"{lang}: Write a document is translated (still English: {same})")
             check(not re.search(r"\{[A-Za-z0-9]+\}", " ".join(writer)), f"{lang}: Write a document has no unfilled placeholders")
             check(not page.evaluate(WRITER_CUT), f"{lang}: nothing in Write a document is cut off {page.evaluate(WRITER_CUT)}")
-        page.click("dialog.writer .wr-head button.ghost"); time.sleep(0.2)
+        page.click("dialog.writer .wr-back"); time.sleep(0.2)
         if lang == "en":
             page.set_input_files("#filePicker", [os.path.join(FIX, "sample.pdf")])
             page.wait_for_selector(".page > canvas[data-rendered]")

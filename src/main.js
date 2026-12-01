@@ -40,6 +40,9 @@ let desktopInstallState = "unavailable";
 // The tools, grouped under plain verbs, each one click away and labelled.
 const TOOLS = [
   { id: "select", label: t("Select"), short: ts("Select"), icon: "select", hint: t("Click an item to select it. Drag across text to copy, highlight or redact it. Click a form field to fill it in.") },
+  { group: t("Create") },
+  // a new document of your own: works with or without a PDF open
+  { id: "write", label: t("Write a document"), short: t("Write"), icon: "write", always: true, hint: t("A letter or report, saved as an accessible PDF"), action: () => startWriter() },
   { group: t("Edit") },
   { id: "text", label: t("Add text"), short: ts("Add text"), icon: "text", hint: t("Click on the page where you want to type.") },
   { id: "edittext", label: t("Edit text"), short: ts("Edit text"), icon: "edittext", hint: t("Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. Beta: the replacement font can look slightly different.") },
@@ -282,7 +285,7 @@ function commandList() {
     { label: t("Merge: add files to this document"), keys: ["combine", "join", "append", "insert pdf", "merge pdf"], icon: "plus", when: doc, run: () => chooseFiles({ insertAt: state.pages.length }) },
     { label: t("Images to PDF"), keys: ["jpg to pdf", "photo to pdf", "picture to pdf", "scan to pdf"], icon: "image", run: () => chooseFiles({ images: true, newTab: doc() }) },
     { label: t("E-invoice to PDF"), keys: ["e-invoice", "einvoice", "ubl", "peppol", "xml", "invoice", "e-factuur", "factuur", "facture", "rechnung"], icon: "invoice", run: () => chooseFiles({ einvoice: true, newTab: doc() }) },
-    { label: t("Write a document"), keys: ["write", "new document", "letter", "word", "text editor", "accessible pdf", "create pdf", "brief", "lettre", "schrijven"], icon: "edittext", run: startWriter },
+    { label: t("Write a document"), keys: ["write", "new document", "letter", "word", "text editor", "accessible pdf", "create pdf", "brief", "lettre", "schrijven"], icon: "write", run: startWriter },
     { label: t("Split into several files"), keys: ["cut", "separate", "divide", "extract pages"], icon: "split", when: doc, run: () => { setView("organize"); splitDialog(); } },
     { label: t("Save"), keys: ["store", "keep"], icon: "download", hint: "Ctrl+S", when: doc, run: quickSave },
     { label: t("Save as or download a copy"), keys: ["download", "save as", "copy", "export pdf"], icon: "download", hint: "Ctrl+Shift+S", when: doc, run: () => downloadDialog() },
@@ -346,7 +349,8 @@ function renderRail() {
   rail.replaceChildren(...TOOLS.map((tool) => {
     if (tool.group) return h("div", { class: "grp", role: "presentation" }, tool.group);
     const pressed = !empty && (tool.on ? tool.on() : !tool.action && state.tool === tool.id && state.view === "edit");
-    return h("button", { type: "button", "aria-pressed": String(pressed), title: empty ? t("{label}: open a PDF first", { label: tool.label }) : tool.hint || tool.label, "data-tool": tool.id, onclick: () => {
+    return h("button", { type: "button", "aria-pressed": String(pressed), title: empty && !tool.always ? t("{label}: open a PDF first", { label: tool.label }) : tool.hint || tool.label, "data-tool": tool.id, onclick: () => {
+      if (tool.always) return tool.action();
       if (!state.pages.length) return chooseFiles({ images: false, intent: intentFor(tool) });
       if (tool.action) {
         if (tool.id !== "pages" && state.view === "organize" && ["sign", "image"].includes(tool.id)) setView("edit");
@@ -1141,7 +1145,7 @@ async function openMenu() {
     doc && { icon: "plus", label: t("Add files to this document…"), run: () => chooseFiles({ insertAt: state.pages.length }) },
     { icon: "image", label: t("Images to PDF"), run: () => chooseFiles({ images: true, newTab: doc }) },
     { icon: "invoice", label: t("E-invoice to PDF"), run: () => chooseFiles({ einvoice: true, newTab: doc }) },
-    { icon: "edittext", label: t("Write a document"), run: startWriter },
+    { icon: "write", label: t("Write a document"), run: startWriter },
     doc && { icon: "split", label: t("Split into several files"), run: () => { setView("organize"); splitDialog(); } },
     doc && "-",
     doc && { icon: "print", label: t("Print…"), keys: "Ctrl+P", run: doPrint },
@@ -1548,7 +1552,7 @@ const TASKS = [
   [t("PDF to Word, Excel or PowerPoint"), t("Also to images (PNG, JPG) or text"), "convert", { after: () => convertDialog({ onImagesToPdf: () => chooseFiles({ images: true }) }) }],
   [t("Images to PDF"), t("Turn photos and scans into one PDF"), "image", { view: "organize", images: true }],
   [t("E-invoice to PDF"), t("Read a UBL e-invoice (Peppol) as a normal invoice"), "invoice", { einvoice: true }],
-  [t("Write a document"), t("A letter or report, saved as an accessible PDF"), "edittext", { writer: true }],
+  [t("Write a document"), t("A letter or report, saved as an accessible PDF"), "write", { writer: true }],
   [t("Page numbers"), t("Number the pages"), "numbers", { after: () => pageNumbersDialog() }],
   [t("Split"), t("Cut one PDF into several"), "split", { view: "organize", after: () => splitDialog() }],
   [t("Compare two PDFs"), t("See every word that changed"), "compare", { after: () => compareDialog(compareDocs()) }],

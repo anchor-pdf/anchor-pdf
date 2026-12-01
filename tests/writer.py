@@ -70,6 +70,11 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
     page.goto(BASE); page.wait_for_selector(".task")
 
+    page.click("#rail button[data-tool=write]")
+    page.wait_for_selector("dialog.writer[open] .wr-page")
+    check(page.evaluate("document.querySelectorAll('.wr-ribbon .wr-grp[role=group]').length") == 7 and not page.query_selector(".wr-side"),
+          "the Write button in the tool bar opens Write a document, with a ribbon of 7 groups and no side panel")
+    page.click("dialog.writer .wr-back"); time.sleep(0.2)
     page.click(".task:has-text('Write a document')")
     page.wait_for_selector("dialog.writer[open] .wr-page")
     check(True, "the start screen opens Write a document")
@@ -78,25 +83,29 @@ with sync_playwright() as pw:
 
     # ---- writing
     page.click(".wr-page")
-    page.select_option(".wr-style", "h1"); page.keyboard.type("Report on the new website"); page.keyboard.press("Enter")
-    page.select_option(".wr-style", "p")
+    page.click(".wr-tile[data-style=h1]"); page.keyboard.type("Report on the new website"); page.keyboard.press("Enter")
+    page.keyboard.press("ArrowUp"); time.sleep(0.2)
+    check(page.get_attribute(".wr-tile[data-style=h1]", "aria-pressed") == "true" and page.get_attribute(".wr-tile[data-style=p]", "aria-pressed") == "false",
+          "the style gallery shows the style where you are typing")
+    page.keyboard.press("ArrowDown")
+    page.click(".wr-tile[data-style=p]")
     page.keyboard.type("This report sums up the "); page.keyboard.press("Control+b"); page.keyboard.type("important"); page.keyboard.press("Control+b")
     page.keyboard.type(" points for Elif and Ionuț."); page.keyboard.press("Enter")
-    page.select_option(".wr-style", "h3"); page.keyboard.type("What changed"); page.keyboard.press("Enter")
-    page.select_option(".wr-style", "p")
+    page.click(".wr-tile[data-style=h3]"); page.keyboard.type("What changed"); page.keyboard.press("Enter")
+    page.click(".wr-tile[data-style=p]")
     page.click("button[aria-label='Bulleted list']"); page.keyboard.type("A faster start page"); page.keyboard.press("Enter")
     page.keyboard.type("Readable on phones"); page.keyboard.press("Enter"); page.keyboard.press("Enter")
-    page.click("button[aria-label='Table']"); page.wait_for_selector(".wr-form"); page.click(".wr-form button.primary"); time.sleep(0.3)
+    page.click(".wr-ribbon button:has-text('Table')"); page.wait_for_selector(".wr-form"); page.click(".wr-form button.primary"); time.sleep(0.3)
     page.keyboard.type("Page"); page.keyboard.press("Control+End")
-    with page.expect_file_chooser() as fc: page.click("button[aria-label='Picture']")
+    with page.expect_file_chooser() as fc: page.click(".wr-ribbon button:has-text('Picture')")
     fc.value.set_files(PHOTO); page.wait_for_selector(".wr-form input[name=alt]")
     page.click(".wr-form button.primary"); time.sleep(0.3)
     check(page.is_visible(".wr-form input[name=alt]"), "a picture needs a description (or to be marked as decoration)")
     page.fill(".wr-form input[name=alt]", "A yellow sun on a green field"); page.click(".wr-form button.primary"); time.sleep(0.3)
     page.keyboard.press("Control+End")
-    page.click("button[aria-label='Link']"); page.fill(".wr-form input[name=url]", "anchor-pdf.github.io"); page.click(".wr-form button.primary"); time.sleep(0.3)
+    page.click(".wr-ribbon button:has-text('Link')"); page.fill(".wr-form input[name=url]", "anchor-pdf.github.io"); page.click(".wr-form button.primary"); time.sleep(0.3)
     page.keyboard.press("Control+End"); page.keyboard.press("Enter")
-    page.click("button[aria-label='Page break']"); time.sleep(0.2)
+    page.click(".wr-ribbon button:has-text('Page break')"); time.sleep(0.2)
     page.keyboard.type("The second page.")
     # pasting from a word processor: bold and italic kept, the rest of its styling and anything active dropped
     page.evaluate("""(() => { const dt = new DataTransfer();
@@ -126,6 +135,13 @@ with sync_playwright() as pw:
       return { ul: list('ul'), ol: list('ol'), junk: /MsoNormal|margin:0cm|·/.test(e.textContent) }; })()""")
     check(["Word bullet one", "Word bullet two"] in word["ul"] and ["Word step one", "Word step two"] in word["ol"] and not word["junk"],
           f"a bulleted and a numbered list pasted from Word stay lists, without Word's bullets and styles ({word})")
+    page.click(".wr-page"); page.keyboard.press("Control+End"); page.keyboard.press("Enter"); page.keyboard.type("Typed by mistake")
+    page.click("dialog.writer .wr-head button[aria-label='Undo']"); time.sleep(0.2)
+    gone = "Typed by mistake" not in page.inner_text(".wr-page")
+    page.click("dialog.writer .wr-head button[aria-label='Redo']"); time.sleep(0.2)
+    back = "Typed by mistake" in page.inner_text(".wr-page")
+    page.click("dialog.writer .wr-head button[aria-label='Undo']"); time.sleep(0.2)
+    check(gone and back and "Typed by mistake" not in page.inner_text(".wr-page"), "Undo and Redo in the title bar")
     page.fill("#wrTitle", "Report on the new website")
     page.screenshot(path=os.path.join(OUT, "writer.png"))
     make_pdf(page)
@@ -151,21 +167,21 @@ with sync_playwright() as pw:
     page.click("#noticebar button:has-text('Edit the text')")
     page.wait_for_selector("dialog.writer[open] .wr-page")
     check("The second page." in page.inner_text(".wr-page"), "Edit the text opens the writer with the text")
-    page.click("dialog.writer .wr-head button.ghost"); time.sleep(0.3)
+    page.click("dialog.writer .wr-back"); time.sleep(0.3)
     page.reload(); page.wait_for_selector(".task")
     page.click(".task:has-text('Write a document')"); page.wait_for_selector("dialog.writer[open] .wr-page")
     check("The second page." in page.inner_text(".wr-page") and page.input_value("#wrTitle") == "Report on the new website" and page.evaluate("Boolean(document.querySelector('.wr-page img[alt]'))"),
           "after a restart the draft is still there, title and picture included")
 
     # ---- the letter, the archive option and the serif font
-    page.click(".wr-starts button:has-text('Letter')"); page.wait_for_selector(".wr-form .wr-q")
+    page.click(".wr-ribbon button:has-text('Letter')"); page.wait_for_selector(".wr-form .wr-q")
     page.click(".wr-form button.primary"); time.sleep(0.3)
     today = datetime.date.today()
     letter = page.inner_text(".wr-page")
     check("Dear Sir or Madam," in letter and f"{today.day} {today.strftime('%B')} {today.year}" in letter and "Kind regards," in letter, "Letter starts a letter with today's date, after asking before it replaces the text" + ("" if "Kind regards," in letter else f" ({letter[:300]!r})"))
     page.fill("#wrTitle", "Letter to the city")
-    page.check(".wr-side input[type=checkbox] >> nth=1")
-    page.select_option(".wr-side select >> nth=1", "Caladea")
+    page.check(".wr-archive")
+    page.select_option(".wr-font", "Caladea")
     make_pdf(page)
     out = download(page, "writer-letter.pdf")
     q = pikepdf.open(out)
@@ -174,15 +190,18 @@ with sync_playwright() as pw:
     check(x.get("pdfaid:part") == "2" and x.get("pdfaid:conformance") == "A" and x.get("pdfuaid:part") == "1", f"the archive option adds PDF/A-2a ({x.get('pdfaid:part')}{x.get('pdfaid:conformance')})")
     check(any("Caladea" in f for f in fonts), f"the serif font is Caladea ({sorted(fonts)})")
 
-    # ---- on a phone: the settings go under the page, nothing sticks out sideways
+    # ---- on a phone: the ribbon is one row you swipe sideways, nothing sticks out
     phone = browser.new_context(viewport={"width": 390, "height": 844}, bypass_csp=os.environ.get("CSP") != "1").new_page()
     phone.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
     phone.goto(BASE); phone.wait_for_selector(".task")
     phone.click(".task:has-text('Write a document')"); phone.wait_for_selector("dialog.writer[open] .wr-page"); time.sleep(0.4)
-    lay = phone.evaluate("""(() => { const d = document.querySelector('dialog.writer'), p = d.querySelector('.wr-page').getBoundingClientRect(), s = d.querySelector('.wr-side').getBoundingClientRect();
-      return { wide: Math.max(d.scrollWidth, document.documentElement.scrollWidth) - innerWidth, below: s.top >= p.top, page: Math.round(p.width) }; })()""")
+    lay = phone.evaluate("""(() => { const d = document.querySelector('dialog.writer'), p = d.querySelector('.wr-page').getBoundingClientRect(), r = d.querySelector('.wr-ribbon');
+      const head = [...d.querySelectorAll('.wr-head > *')].filter((e) => e.offsetWidth).map((e) => e.getBoundingClientRect().right);
+      return { wide: Math.max(d.scrollWidth, document.documentElement.scrollWidth) - innerWidth, ribbon: Math.round(r.getBoundingClientRect().height), swipes: r.scrollWidth > r.clientWidth,
+        head: Math.round(Math.max(...head)) <= innerWidth, page: Math.round(p.width), top: Math.round(p.top) }; })()""")
     phone.screenshot(path=os.path.join(OUT, "writer-phone.png"))
-    check(lay["wide"] <= 0 and lay["below"] and lay["page"] <= 390, f"on a phone the page fits the screen and the settings come under it ({lay})")
+    check(lay["wide"] <= 0 and lay["ribbon"] <= 60 and lay["swipes"] and lay["head"] and lay["page"] <= 390 and lay["top"] < 160,
+          f"on a phone the ribbon is one row to swipe, the title bar fits and the page keeps the screen ({lay})")
 
     # ---- offline before the engine was ever downloaded: a clear message, and the text stays
     off = browser.new_context(viewport={"width": 1400, "height": 900}, service_workers="block", bypass_csp=os.environ.get("CSP") != "1").new_page()

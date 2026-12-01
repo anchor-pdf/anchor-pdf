@@ -227,6 +227,7 @@ const ICONS = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5l8.5 6.5 8.5-6.5"/>',
   certificate: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 8h10M7 11h6"/><circle cx="16" cy="15" r="2.5"/><path d="M14.5 17l-1 4 2.5-1.3L18.5 21l-1-4"/>',
   select: '<path d="M5 3l14 8-6 1.5L10 19z"/>',
+  write: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21H11M14 3l5 5M14 3v5h5M19 8v3"/><path d="M8 12h6M8 15.5h4"/><path d="M14 21l.7-2.8 5.3-5.3 2.1 2.1-5.3 5.3z"/>',
   text: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>',
   edittext: '<path d="M4 7V5h10v2M9 5v12M6.5 17h5"/><path d="M14.5 19.5l1-3.5 5-5 2.5 2.5-5 5z"/>',
   sign: '<path d="M3 17c3-1 4-8 6-8s0 7 2 7 2-3 4-3 1 2 3 2"/><path d="M3 21h18"/>',

@@ -338,13 +338,13 @@ export function openWriter(hooks) {
   };
   look();
 
-  // ---- tool bar. The place in the text is remembered, so a button or the style menu acts where you were typing.
+  // ---- the place in the text is remembered, so a button acts where you were typing
   let lastRange = null;
   const remember = () => {
     const sel = document.getSelection();
     if (sel.rangeCount && editor.contains(sel.anchorNode)) lastRange = sel.getRangeAt(0).cloneRange();
   };
-  // the selection as it is now when it is still in the page (the style menu leaves it there), else the remembered one
+  // the selection as it is now when it is still in the page (a menu in the ribbon leaves it there), else the remembered one
   const restore = () => {
     const sel = document.getSelection();
     const now = sel.rangeCount && editor.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
@@ -362,34 +362,62 @@ export function openWriter(hooks) {
     sync();
     save();
   };
+  // mousedown would take the focus (and the place in the text) away from the page
+  const keepFocus = (e) => e.preventDefault();
   const tbtn = (ic, label, onclick, state = null) => {
-    // mousedown would take the focus (and the place in the text) away from the page
-    const b = h("button", { type: "button", class: "ghost icon", title: label, "aria-label": label, onclick, onmousedown: (e) => e.preventDefault() }, icon(ic, 18));
+    const b = h("button", { type: "button", class: "ghost icon", title: label, "aria-label": label, onclick, onmousedown: keepFocus }, icon(ic, 18));
     if (state) { b.setAttribute("aria-pressed", "false"); pressed.push([b, state]); }
     return b;
   };
-  const styleSel = h("select", { class: "wr-style", "aria-label": t("Text style"), onchange: (e) => run("formatBlock", e.target.value) },
-    STYLES.map(([v, label]) => h("option", { value: v }, t(label))));
+  // a large ribbon button: the icon above its name
+  const big = (ic, label, onclick) => h("button", { type: "button", class: "ghost wr-big", onclick, onmousedown: keepFocus }, icon(ic, 22), h("span", {}, label));
+  // a ribbon group: its tools, with the group's name under them (as in Word), and named for screen readers
+  const group = (id, label, cls, ...body) => h("div", { class: `wr-grp ${cls}`, role: "group", "aria-labelledby": `wrg-${id}` },
+    h("div", { class: "wr-grp-body" }, ...body), h("div", { class: "wr-grp-label", id: `wrg-${id}` }, label));
+  const row = (...kids) => h("div", { class: "wr-row" }, ...kids);
+
+  // ---- the document's settings, kept in the draft
+  const set = (k) => (e) => { s[k] = e.target.type === "checkbox" ? e.target.checked : e.target.type === "number" || k === "size" ? Number(e.target.value) : e.target.value; look(); save(); };
+  const titleIn = h("input", { type: "text", id: "wrTitle", class: "wr-title", value: s.title, required: true, autocomplete: "off", spellcheck: "true",
+    placeholder: t("Title of the document"), "aria-label": t("Title of the document"), title: t("Screen readers announce it, and it becomes the file name."), oninput: set("title") });
+
+  // ---- the ribbon
+  const tiles = STYLES.map(([v, label]) => h("button", { type: "button", class: `wr-tile wr-tile-${v}`, "data-style": v, "aria-pressed": "false",
+    onclick: () => run("formatBlock", v), onmousedown: keepFocus }, h("span", {}, t(label))));
   const picInput = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,image/svg+xml", hidden: true, onchange: () => { const f = picInput.files[0]; picInput.value = ""; if (f) addPicture(f); } });
-  const bar = h("div", { class: "wr-bar", role: "toolbar", "aria-label": t("Text tools") },
-    styleSel,
-    h("span", { class: "wr-sep" }),
-    tbtn("bold", t("Bold (Ctrl+B)"), () => run("bold"), "bold"),
-    tbtn("italic", t("Italic (Ctrl+I)"), () => run("italic"), "italic"),
-    tbtn("underline", t("Underline (Ctrl+U)"), () => run("underline"), "underline"),
-    h("span", { class: "wr-sep" }),
-    tbtn("listul", t("Bulleted list"), () => run("insertUnorderedList"), "insertUnorderedList"),
-    tbtn("listol", t("Numbered list"), () => run("insertOrderedList"), "insertOrderedList"),
-    h("span", { class: "wr-sep" }),
-    tbtn("alignl", t("Align left"), () => run("justifyLeft"), "justifyLeft"),
-    tbtn("alignc", t("Center"), () => run("justifyCenter"), "justifyCenter"),
-    tbtn("alignr", t("Align right"), () => run("justifyRight"), "justifyRight"),
-    h("span", { class: "wr-sep" }),
-    tbtn("link", t("Link"), addLink),
-    tbtn("image", t("Picture"), () => picInput.click()),
-    tbtn("table", t("Table"), addTable),
-    tbtn("pagebreak", t("Page break"), () => { restore(); outOfTable(); remember(); run("insertHTML", '<hr class="wr-break"><p><br></p>'); }),
-    picInput);
+  const wholeDoc = t("The whole document uses this font and size");
+  const ribbon = h("div", { class: "wr-ribbon" },
+    group("new", t("New"), "wr-flat",
+      big("blank", t("Blank page"), () => start("<p><br></p>")),
+      big("mail", t("Letter"), () => start(letterHtml(s.lang)))),
+    group("font", t("Font"), "",
+      row(h("select", { class: "wr-font", "aria-label": t("Font"), title: wholeDoc, style: { fontFamily: `${s.font}, sans-serif` },
+          onchange: (e) => { set("font")(e); e.target.style.fontFamily = `${s.font}, sans-serif`; } },
+          FONTS.map(([v, l]) => h("option", { value: v, title: t(l), style: { fontFamily: `${v}, sans-serif` }, selected: v === s.font || null }, v))),
+        h("select", { class: "wr-size", "aria-label": t("Text size"), title: wholeDoc, onchange: set("size") }, SIZES.map((v) => h("option", { value: v, selected: v === s.size || null }, `${v} pt`)))),
+      row(tbtn("bold", t("Bold (Ctrl+B)"), () => run("bold"), "bold"),
+        tbtn("italic", t("Italic (Ctrl+I)"), () => run("italic"), "italic"),
+        tbtn("underline", t("Underline (Ctrl+U)"), () => run("underline"), "underline"))),
+    group("par", t("Paragraph"), "",
+      row(tbtn("listul", t("Bulleted list"), () => run("insertUnorderedList"), "insertUnorderedList"),
+        tbtn("listol", t("Numbered list"), () => run("insertOrderedList"), "insertOrderedList")),
+      row(tbtn("alignl", t("Align left"), () => run("justifyLeft"), "justifyLeft"),
+        tbtn("alignc", t("Center"), () => run("justifyCenter"), "justifyCenter"),
+        tbtn("alignr", t("Align right"), () => run("justifyRight"), "justifyRight"))),
+    group("styles", t("Styles"), "wr-flat", h("div", { class: "wr-tiles" }, ...tiles)),
+    group("insert", t("Insert"), "wr-flat",
+      big("table", t("Table"), addTable),
+      big("image", t("Picture"), () => picInput.click()),
+      big("link", t("Link"), addLink),
+      big("pagebreak", t("Page break"), () => { restore(); outOfTable(); remember(); run("insertHTML", '<hr class="wr-break"><p><br></p>'); }),
+      picInput),
+    group("page", t("Page"), "",
+      row(h("select", { class: "wr-paper", "aria-label": t("Paper"), title: t("Paper"), onchange: set("paper") }, PAPERS.map(([v, l]) => h("option", { value: v, selected: v === s.paper || null }, t(l))))),
+      row(h("label", { class: "check", title: t("Page numbers (1/10)") }, h("input", { type: "checkbox", class: "wr-numbers", checked: s.numbers || null, onchange: set("numbers") }), t("Page numbers")))),
+    group("doc", t("Document"), "",
+      row(h("select", { class: "wr-lang", "aria-label": t("Language of the text"), title: t("Language of the text"), onchange: set("lang") }, LANGS.map(([code, name]) => h("option", { value: code, selected: code === s.lang || null }, name))),
+        h("input", { type: "text", class: "wr-author", value: s.author, autocomplete: "name", placeholder: t("Author (optional)"), "aria-label": t("Author (optional)"), oninput: set("author") })),
+      row(h("label", { class: "check", title: t("Also fit for archiving (PDF/A)") }, h("input", { type: "checkbox", class: "wr-archive", checked: s.archive || null, onchange: set("archive") }), t("Archive (PDF/A)")))));
 
   function sync() {
     for (const [b, st] of pressed) {
@@ -399,12 +427,13 @@ export function openWriter(hooks) {
     }
     let block = "";
     try { block = String(document.queryCommandValue("formatBlock") || "").toLowerCase().replace(/[<>]/g, ""); } catch { /* not supported */ }
-    styleSel.value = STYLES.some(([v]) => v === block) ? block : "p";
+    const cur = STYLES.some(([v]) => v === block) ? block : "p";
+    for (const b of tiles) b.setAttribute("aria-pressed", String(b.dataset.style === cur));
   }
   const onSel = () => { if (dlg?.open && editor.contains(document.getSelection()?.anchorNode)) { remember(); sync(); } };
   document.addEventListener("selectionchange", onSel);
 
-  // ---- things that ask a question first: a small form under the tool bar
+  // ---- things that ask a question first: a small form under the ribbon
   const ask = h("div", { class: "wr-ask", hidden: true });
   let savedRange = null;
   const keepSelection = () => { remember(); savedRange = lastRange ? lastRange.cloneRange() : null; };
@@ -506,28 +535,6 @@ export function openWriter(hooks) {
   editor.addEventListener("keyup", sync);
   editor.addEventListener("mouseup", sync);
 
-  // ---- the document's settings
-  const set = (k) => (e) => { s[k] = e.target.type === "checkbox" ? e.target.checked : e.target.type === "number" || k === "size" ? Number(e.target.value) : e.target.value; look(); save(); };
-  const titleIn = h("input", { type: "text", id: "wrTitle", value: s.title, required: true, autocomplete: "off", oninput: set("title") });
-  const side = h("aside", { class: "wr-side", "aria-label": t("Document settings") },
-    h("h3", {}, t("Document")),
-    h("label", { class: "wr-field" }, h("span", {}, t("Title")), titleIn, h("small", { class: "muted" }, t("Screen readers announce it, and it becomes the file name."))),
-    h("label", { class: "wr-field" }, h("span", {}, t("Language of the text")),
-      h("select", { onchange: set("lang") }, LANGS.map(([code, name]) => h("option", { value: code, selected: code === s.lang || null }, name)))),
-    h("label", { class: "wr-field" }, h("span", {}, t("Author (optional)")), h("input", { type: "text", value: s.author, autocomplete: "name", oninput: set("author") })),
-    h("label", { class: "wr-field" }, h("span", {}, t("Font")),
-      h("select", { onchange: set("font") }, FONTS.map(([v, l]) => h("option", { value: v, selected: v === s.font || null }, t(l))))),
-    h("label", { class: "wr-field" }, h("span", {}, t("Text size")),
-      h("select", { onchange: set("size") }, SIZES.map((v) => h("option", { value: v, selected: v === s.size || null }, `${v} pt`)))),
-    h("label", { class: "wr-field" }, h("span", {}, t("Paper")),
-      h("select", { onchange: set("paper") }, PAPERS.map(([v, l]) => h("option", { value: v, selected: v === s.paper || null }, t(l))))),
-    h("label", { class: "check" }, h("input", { type: "checkbox", checked: s.numbers || null, onchange: set("numbers") }), t("Page numbers (1/10)")),
-    h("label", { class: "check" }, h("input", { type: "checkbox", checked: s.archive || null, onchange: set("archive") }), t("Also fit for archiving (PDF/A)")),
-    h("h3", {}, t("Start from")),
-    h("div", { class: "wr-starts" },
-      h("button", { type: "button", class: "secondary", onclick: () => start("<p><br></p>") }, icon("blank", 16), t("Blank page")),
-      h("button", { type: "button", class: "secondary", onclick: () => start(letterHtml(s.lang)) }, icon("mail", 16), t("Letter"))),
-    h("p", { class: "muted wr-kept" }, t("Kept on this device as you type.")));
   function start(html) {
     const go = () => { editor.innerHTML = html; editor.focus(); save(); };
     const empty = !editor.textContent.trim() && !editor.querySelector("img, table");
@@ -536,7 +543,7 @@ export function openWriter(hooks) {
   }
 
   // ---- making the PDF
-  const makeBtn = h("button", { type: "button", class: "primary", onclick: make }, icon("pdf", 18), t("Make the PDF"));
+  const makeBtn = h("button", { type: "button", class: "primary wr-make", onclick: make }, icon("pdf", 18), h("span", {}, t("Make the PDF")));
   async function make() {
     if (!s.title.trim()) {
       titleIn.focus();
@@ -560,14 +567,18 @@ export function openWriter(hooks) {
     }
   }
 
+  // ---- the title bar: back, the document's title, where it is kept, undo and redo, make the PDF
   dlg = h("dialog", { class: "writer", "aria-label": t("Write a document") },
     h("header", { class: "wr-head" },
-      h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, icon("prev", 18), t("Back")),
-      h("h2", {}, t("Write a document")),
+      h("button", { type: "button", class: "ghost wr-back", title: t("Back"), "aria-label": t("Back"), onclick: () => dlg.close() }, icon("prev", 18), h("span", {}, t("Back"))),
+      titleIn,
+      h("span", { class: "wr-kept" }, icon("check", 14), t("Kept on this device")),
       h("span", { class: "grow" }),
+      tbtn("undo", t("Undo"), () => run("undo")),
+      tbtn("redo", t("Redo"), () => run("redo")),
       makeBtn),
-    bar, ask,
-    h("div", { class: "wr-body" }, h("div", { class: "wr-scroll" }, editor), side));
+    ribbon, ask,
+    h("div", { class: "wr-body" }, h("div", { class: "wr-scroll" }, editor)));
   dlg.addEventListener("close", () => { save(); });
   document.body.append(dlg);
   dlg.showModal();
