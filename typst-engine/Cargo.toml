@@ -1,0 +1,23 @@
+[package]
+name = "anchor-typst"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Typst compiled to WebAssembly for Anchor PDF: text in, tagged PDF (PDF/UA, PDF/A) out, fully in the browser."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+typst = "0.15.1"
+typst-pdf = "0.15.1"
+typst-layout = "0.15.1"
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

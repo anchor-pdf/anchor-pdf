@@ -1,0 +1,33 @@
+name: Publish to GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect the site files
+        run: |
+          mkdir _site
+          cp -r index.html manifest.webmanifest sw.js src vendor fonts icons examples licenses LICENSE THIRD_PARTY_NOTICES.md PRIVACY.md _site/
+          touch _site/.nojekyll
+          sed -i "s/export const BUILD = \"dev\";/export const BUILD = \"${GITHUB_SHA::7}\";/" _site/src/dialogs.js
+          grep -q "BUILD = \"${GITHUB_SHA::7}\"" _site/src/dialogs.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,21 @@
+name: Ask a question or suggest an idea
+description: How do I...? Could Anchor PDF also...?
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question or idea
+      description: Please do not share private information here; issues are public.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Anchor PDF version
+      description: Filled in by the app when you use its menu.
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and system
+      description: Filled in by the app when you use its menu.

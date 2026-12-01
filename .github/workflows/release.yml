@@ -1,0 +1,41 @@
+name: Release
+# Each new version (the "version" in package.json) gets a GitHub release with the whole app as one zip,
+# for organisations that host their own copy (see "For IT departments" in the README).
+on:
+  push:
+    branches: [main]
+    paths: ["package.json", ".github/workflows/release.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which version
+        id: v
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" > /dev/null 2>&1; then echo "exists=1" >> "$GITHUB_OUTPUT"; else echo "exists=0" >> "$GITHUB_OUTPUT"; fi
+      - name: Build the app folder
+        if: steps.v.outputs.exists == '0'
+        run: |
+          tag="${{ steps.v.outputs.tag }}"
+          mkdir -p dist/anchor-pdf
+          cp -r index.html manifest.webmanifest sw.js web.config src vendor fonts icons examples licenses LICENSE THIRD_PARTY_NOTICES.md PRIVACY.md dist/anchor-pdf/
+          sed -i "s/export const BUILD = \"dev\";/export const BUILD = \"${GITHUB_SHA::7}\";/" dist/anchor-pdf/src/dialogs.js
+          grep -q "BUILD = \"${GITHUB_SHA::7}\"" dist/anchor-pdf/src/dialogs.js
+          cd dist
+          zip -qr "anchor-pdf-$tag.zip" anchor-pdf
+          sha256sum "anchor-pdf-$tag.zip" > "anchor-pdf-$tag.zip.sha256"
+      - name: Publish the release
+        if: steps.v.outputs.exists == '0'
+        run: |
+          tag="${{ steps.v.outputs.tag }}"
+          gh release create "$tag" dist/*.zip dist/*.sha256 --target "$GITHUB_SHA" \
+            --title "Anchor PDF ${tag#v}" \
+            --notes "The whole app as a folder of static files (build ${GITHUB_SHA::7}), to host on your own server or intranet. Unzip it into any web server folder; see *For IT departments* in the README. The .sha256 file lets you check the download."

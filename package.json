@@ -1,0 +1,31 @@
+{
+  "name": "anchor-pdf",
+  "version": "1.16.1",
+  "description": "Free, open-source PDF tools that run entirely in your browser: edit, sign, merge, compress, redact, OCR and convert without uploading anything.",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node tests/engine.test.mjs",
+    "vendor": "sh tools/update-vendor.sh"
+  },
+  "devDependencies": {
+    "@expo-google-fonts/caveat": "0.4.2",
+    "@expo-google-fonts/dancing-script": "0.4.2",
+    "@expo-google-fonts/great-vibes": "0.4.1",
+    "@tesseract.js-data/deu": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/fra": "1.0.0",
+    "@tesseract.js-data/nld": "1.0.0",
+    "@tesseract.js-data/ron": "1.0.0",
+    "@tesseract.js-data/tur": "1.0.0",
+    "axe-core": "4.14.1",
+    "fflate": "0.8.3",
+    "mupdf": "1.28.6",
+    "tesseract.js": "7.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

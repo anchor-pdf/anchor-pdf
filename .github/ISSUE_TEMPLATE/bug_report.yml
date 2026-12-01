@@ -1,0 +1,33 @@
+name: Report a problem
+description: Something in Anchor PDF does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping to make Anchor PDF better. Please do not attach a PDF with private information: describe the problem, or use a file without personal details.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to see it again
+      placeholder: |
+        1. Open a scanned PDF
+        2. Click OCR
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Anchor PDF version
+      description: Filled in by the app when you use its menu.
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and system
+      description: Filled in by the app when you use its menu.

@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- ANCHOR-CSP: the page may only load its own files, and may not send anything anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' blob: data:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<title>Anchor PDF: free PDF editor. No upload. No catch.</title>
+<meta name="description" content="Anchor PDF is a free PDF viewer and editor: edit, sign, merge, compress, redact and convert PDFs. No upload, no account, no catch. Open source, and your files never leave your device.">
+<meta name="theme-color" content="#1d6b47">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="src/app.css">
+<script src="src/theme.js"></script>
+</head>
+<body>
+<div id="app" data-view="welcome">
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Anchor PDF home">
+      <svg viewBox="0 0 512 512" width="28" height="28" aria-hidden="true"><rect width="512" height="512" rx="116" fill="var(--brand)"/><g fill="none" stroke="var(--paper)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"><circle cx="256" cy="120" r="38"/><path d="M256 158V414M180 216H332M128 302C136 372 190 414 256 414C322 414 376 372 384 302"/></g><path d="M98 318L128 262L160 314ZM414 318L384 262L352 314Z" fill="var(--paper)" stroke="var(--paper)" stroke-width="14" stroke-linejoin="round"/></svg>
+      <span>Anchor PDF</span>
+    </a>
+    <div class="docname" id="docName"></div>
+    <div class="top-actions">
+      <button type="button" class="cmd-open" id="btnCommands" title="Search tools and actions (Ctrl+K)" aria-label="Search tools and actions (Ctrl+K)"></button>
+      <button class="ghost icon" id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled></button>
+      <button class="ghost icon" id="btnRedo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled></button>
+      <button class="secondary" id="btnOpen" title="Open a file (Ctrl+O)"></button>
+      <button class="ghost icon" id="btnPrint" title="Print (Ctrl+P)" aria-label="Print" disabled></button>
+      <button class="ghost icon" id="btnEmail" title="Send by e-mail" aria-label="Send by e-mail" disabled></button>
+      <button class="primary" id="btnDownload" disabled></button>
+      <button class="ghost icon" id="btnLook" aria-label="Appearance"></button>
+      <button class="ghost icon" id="btnTheme" aria-label="Dark theme"></button>
+      <button class="ghost icon" id="btnNight" aria-label="Dark pages for night reading" aria-pressed="false"></button>
+      <button class="ghost icon" id="btnMenu" aria-label="More" aria-haspopup="menu"></button>
+    </div>
+    <div class="menu" id="menu" role="menu" hidden></div>
+  </header>
+
+  <section id="workspace" class="workspace">
+    <nav class="rail" id="rail" aria-label="Tools"></nav>
+    <div class="ctxbar" id="ctxbar" role="region" aria-label="Tool options"></div>
+    <div class="findbar" id="findbar" role="search" aria-label="Find in document" hidden>
+      <input type="search" id="findInput" placeholder="Find in document" aria-label="Find in document">
+      <span id="findCount"></span>
+      <button class="ghost" id="findPrev">Previous</button>
+      <button class="ghost" id="findNext">Next</button>
+      <button class="secondary" id="findRedact" title="Mark every match for redaction">Redact all</button>
+      <button class="ghost icon" id="findClose" aria-label="Close search"></button>
+    </div>
+    <div class="noticebar" id="noticebar" role="status" hidden></div>
+    <aside class="sidebar" id="sidebar" aria-label="Pages and bookmarks">
+      <div class="side-tabs" role="tablist" aria-label="Sidebar">
+        <button type="button" role="tab" id="tabPages" aria-selected="true" aria-controls="thumbs">Pages</button>
+        <button type="button" role="tab" id="tabBookmarks" aria-selected="false" aria-controls="outline" hidden>Bookmarks</button>
+      </div>
+      <div class="thumbs" id="thumbs" role="tabpanel" aria-label="Pages"></div>
+      <div class="outline" id="outline" role="tabpanel" aria-label="Bookmarks" hidden></div>
+      <div class="side-foot"><button type="button" class="ghost" id="btnAddPages" title="Add pages from other PDFs or images"></button></div>
+    </aside>
+    <main class="viewer" id="viewer" tabindex="0"><h1 class="sr-only" id="docHeading"></h1><div class="pages" id="pages"></div></main>
+    <main class="organizer" id="organizer" hidden></main>
+    <main class="comparer" id="comparer" hidden></main>
+    <main id="welcome" class="welcome">
+      <div class="hero">
+        <div class="hero-text">
+          <p class="kicker">Free. No upload. No catch.</p>
+          <h1>A free PDF viewer with every tool built in.</h1>
+          <p>Open a PDF to read it, then edit, sign, merge, compress, redact or convert it without leaving the page. Nothing is uploaded, because there is no server: the whole app runs on your device.</p>
+        </div>
+        <div class="hero-drop">
+          <label class="drop" id="dropZone" tabindex="0">
+            <span class="drop-icon" aria-hidden="true"></span>
+            <strong>Drop a PDF here to open it</strong>
+            <span>or</span>
+            <span class="btn primary" id="btnChoose">Open a file</span>
+            <small>PDF, JPG, PNG, WebP, TIFF, XPS, EPUB · as many as you like</small>
+          </label>
+          <button type="button" class="link-btn" id="btnExample">No PDF at hand? Open an example file</button>
+          <p class="offline-hint">Works offline. Try it: turn off Wi-Fi and keep working.</p>
+        </div>
+      </div>
+      <section class="recent" id="recent" aria-label="Recent files" hidden></section>
+      <div class="tasks" id="tasks"></div>
+      <footer class="how">
+        <div><span class="ic-wrap" data-icon="shield"></span><div><strong>Private by design.</strong> Your files are read and written by this page only. The page's security policy blocks it from contacting any other server, so even a mistake in the code could not upload them. <button type="button" class="link-btn inline" id="welcomeProof">See it for yourself</button></div></div>
+        <div><span class="ic-wrap" data-icon="github"></span><div><strong>Free and open source.</strong> Licensed under the AGPL-3.0 and built on MuPDF and Tesseract. Anyone can read the code, check this promise, and improve it.</div></div>
+        <div><span class="ic-wrap" data-icon="install"></span><div><strong>Works offline.</strong> Install it from your browser's menu and it opens like a normal Windows or Mac app, even without internet.</div></div>
+      </footer>
+    </main>
+    <aside class="sidepanel" id="sidepanel" aria-label="Tool settings" hidden></aside>
+    <div class="statusbar" id="statusbar" role="region" aria-label="Status bar"></div>
+  </section>
+
+  <div class="reading-bar" id="readingBar" role="toolbar" aria-label="Reading">
+    <button type="button" class="icon" id="rdPrev" aria-label="Previous page"></button>
+    <span id="rdPage"></span>
+    <button type="button" class="icon" id="rdNext" aria-label="Next page"></button>
+    <button type="button" class="icon" id="rdExit" aria-label="Leave full screen" title="Leave full screen (Esc)"></button>
+  </div>
+
+  <div class="drop-overlay" id="dropOverlay" hidden>
+    <div class="dz" data-mode="open"><strong>Open in a new tab</strong><span>Next to this document</span></div>
+    <div class="dz" data-mode="add"><strong>Add to this document</strong><span>Its pages go after the last page</span></div>
+  </div>
+  <div class="busy" id="busy" hidden><div class="busy-card"><div class="spinner"></div><div id="busyText">Working…</div><progress id="busyProgress" max="1" value="0" hidden></progress></div></div>
+  <dialog id="dialog"></dialog>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <input type="file" id="filePicker" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.xps,.oxps,.epub,.cbz,.svg,.heic,.heif,.avif,application/pdf,image/*">
+  <input type="file" id="imagePicker" hidden accept="image/*">
+</div>
+<noscript><p style="padding:2rem;font:16px system-ui">Anchor PDF needs JavaScript, because the whole app runs in your browser.</p></noscript>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

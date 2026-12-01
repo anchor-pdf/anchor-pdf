@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Anchor PDF</title>
+  <rect width="512" height="512" fill="#1d6b47"/>
+  <g fill="none" stroke="#ffffff" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="256" cy="120" r="38"/>
+    <path d="M256 158V414"/>
+    <path d="M180 216H332"/>
+    <path d="M128 302C136 372 190 414 256 414C322 414 376 372 384 302"/>
+  </g>
+  <path d="M98 318L128 262L160 314Z" fill="#ffffff" stroke="#ffffff" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M414 318L384 262L352 314Z" fill="#ffffff" stroke="#ffffff" stroke-width="10" stroke-linejoin="round"/>
+</svg>

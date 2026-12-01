@@ -1,0 +1,1283 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The page view: renders pages, draws what you add on top of them, and handles every
+// pointer tool (text, draw, shapes, highlight, white-out, redact, notes, edit text, forms).
+import { t, tn } from "./i18n.js";
+import { state, on, emit, editObjects, findObject, pageByKey, history, images, search, setObjects } from "./state.js";
+import { call } from "./rpc.js";
+import { $, h, uid, clamp, clone, hexToRgb, throttle, debounce, toast, icon, mod } from "./util.js";
+import { ensureFont, baselineRatio, cssFamily, fontKey, measure } from "./fonts.js";
+
+const SVGNS = "http://www.w3.org/2000/svg";
+const views = new Map(); // page key -> view
+let viewerEl, pagesEl, io;
+let editing = null; // { key, id, textarea, before, isNew }
+let popover = null;
+const dpr = () => Math.min(window.devicePixelRatio || 1, 2.5);
+
+/* ======================================================================
+   Setup and page elements
+   ====================================================================== */
+
+export function initViewer() {
+  viewerEl = $("#viewer");
+  pagesEl = $("#pages");
+  io = new IntersectionObserver(onIntersect, { root: viewerEl, rootMargin: "120% 0px" });
+  pagesEl.addEventListener("pointerdown", onPointerDown);
+  pagesEl.addEventListener("pointermove", onHover);
+  pagesEl.addEventListener("dblclick", onDoubleClick);
+  viewerEl.addEventListener("scroll", throttle(updateCurrent, 120), { passive: true });
+  viewerEl.addEventListener("wheel", onWheel, { passive: false });
+  window.addEventListener("resize", debounce(() => state.fit && fitZoom(), 150));
+  document.addEventListener("keydown", onKey);
+  document.addEventListener("panelchange", () => requestAnimationFrame(() => { if (state.fit) fitZoom(); updateCurrent(); }));
+  on((what, detail) => {
+    if (what === "pages") syncPages();
+    else if (what === "objects") redraw(detail);
+    else if (what === "selection" || what === "settings" || what === "search") redrawAll();
+    else if (what === "zoom") applyZoom();
+    else if (what === "invalidate") invalidate(detail);
+    else if (what === "tool") {
+      closePopover(); finishEdit(); clearHover();
+      if (state.tool === "edittext") checkEditable();
+    }
+  });
+}
+
+function syncPages() {
+  const keys = new Set(state.pages.map((p) => p.key));
+  for (const [k, v] of views) {
+    if (!keys.has(k)) {
+      io.unobserve(v.el);
+      v.el.remove();
+      views.delete(k);
+    }
+  }
+  const multi = new Set(state.pages.map((p) => p.src)).size > 1;
+  let lastSrc = null;
+  state.pages.forEach((p, i) => {
+    let v = views.get(p.key);
+    if (!v) v = createView(p);
+    v.page = p;
+    if (pagesEl.children[i] !== v.el) pagesEl.insertBefore(v.el, pagesEl.children[i] || null);
+    v.num.textContent = String(i + 1);
+    v.srcLbl.textContent = multi && p.src !== lastSrc ? state.sources.get(p.src)?.name || "" : "";
+    lastSrc = p.src;
+    sizeView(v);
+  });
+  pagesEl.classList.toggle("spread", isSpread());
+  if (state.fit) fitZoom();
+  updateCurrent();
+}
+
+function createView(p) {
+  const el = h("div", { class: "page", "data-key": p.key });
+  const canvas = h("canvas", { width: "0", height: "0" });
+  const layer = h("div", { class: "pg-layer" });
+  const objs = h("div", { class: "pg-objs" });
+  const extras = h("div", { class: "pg-extras" });
+  const forms = h("div", { class: "pg-forms" });
+  const linksEl = h("div", { class: "pg-links" });
+  const sel = h("div", { class: "pg-sel" });
+  layer.append(objs, extras, linksEl, forms, sel);
+  const num = h("div", { class: "pg-num" });
+  const srcLbl = h("div", { class: "pg-src" });
+  el.append(canvas, layer, num, srcLbl);
+  const v = { key: p.key, page: p, el, canvas, layer, objs, extras, forms, linksEl, sel, num, srcLbl, scale: 0, visible: false, widgets: null, lines: null, links: null };
+  views.set(p.key, v);
+  io.observe(el);
+  drawOverlay(v);
+  return v;
+}
+
+function sizeView(v) {
+  const { w, h: ht } = v.page;
+  const z = state.zoom;
+  v.el.style.width = `${Math.round(w * z)}px`;
+  v.el.style.height = `${Math.round(ht * z)}px`;
+  v.layer.style.width = `${w}px`;
+  v.layer.style.height = `${ht}px`;
+  v.layer.style.transform = `scale(${z})`;
+  v.layer.style.setProperty("--inv", String(1 / z));
+}
+
+function onIntersect(entries) {
+  for (const e of entries) {
+    const v = views.get(e.target.dataset.key);
+    if (!v) continue;
+    // a hidden viewer reports every page as "intersecting" with zero area: ignore that
+    v.visible = e.isIntersecting && e.intersectionRect.height > 0 && viewerEl.clientHeight > 0;
+    if (v.visible) {
+      want(v);
+      loadForms(v);
+      loadLinks(v);
+    } else if (state.pages.length > 30 && v.scale) {
+      v.canvas.width = 0; // free memory for pages far away
+      v.canvas.removeAttribute("data-rendered");
+      v.scale = 0;
+    }
+  }
+}
+
+/* ---------- rendering ---------- */
+
+const queue = new Set();
+let pumping = false;
+
+function want(v) {
+  const s = state.zoom * dpr();
+  if (v.visible && viewerEl.clientHeight > 0 && Math.abs(v.scale - s) > 0.001) {
+    queue.add(v.key);
+    pump();
+  }
+}
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  while (queue.size) {
+    let best = null, bestD = Infinity;
+    for (const k of queue) {
+      const v = views.get(k);
+      if (!v || !v.visible) { queue.delete(k); continue; }
+      const d = Math.abs(state.pages.indexOf(v.page) - state.currentPage);
+      if (d < bestD) { best = v; bestD = d; }
+    }
+    if (!best) break;
+    queue.delete(best.key);
+    const scale = state.zoom * dpr();
+    try {
+      const src = state.sources.get(best.page.src);
+      const r = await call("render", [best.page.src, best.page.index, scale, { widgets: !src?.hasForm, night: nightPages() }]);
+      if (!views.has(best.key)) continue;
+      best.canvas.width = r.width;
+      best.canvas.height = r.height;
+      best.canvas.getContext("2d").putImageData(new ImageData(r.pixels, r.width, r.height), 0, 0);
+      best.canvas.dataset.rendered = "1";
+      best.scale = scale;
+    } catch (err) {
+      console.error(err);
+    }
+  }
+  pumping = false;
+}
+
+function invalidate(key) {
+  const list = key ? [views.get(key)] : [...views.values()];
+  for (const v of list) {
+    if (!v) continue;
+    v.scale = 0;
+    v.widgets = null;
+    v.lines = null;
+    v.links = null;
+    sizeView(v);
+    want(v);
+    loadForms(v);
+    if (v.visible) loadLinks(v); else v.linksEl.replaceChildren();
+    drawOverlay(v);
+  }
+}
+
+/* ---------- zoom and position ---------- */
+
+export function fitZoom() {
+  if (!state.pages.length || !viewerEl.clientWidth) return;
+  const spread = isSpread();
+  const pad = window.innerWidth < 760 ? 16 : 56;
+  const availW = viewerEl.clientWidth - pad - (spread ? 18 : 0);
+  let z;
+  if (state.fit === "page") {
+    const p = state.pages[state.currentPage] || state.pages[0];
+    const row = spread ? state.pages.slice(state.currentPage - (state.currentPage % 2), state.currentPage - (state.currentPage % 2) + 2) : [p];
+    const w = row.reduce((n, q) => n + q.w, 0), ht = Math.max(...row.map((q) => q.h));
+    z = Math.min(availW / w, (viewerEl.clientHeight - 52) / ht);
+  } else {
+    const maxW = Math.max(...state.pages.map((p) => p.w));
+    z = availW / (spread ? 2 * maxW : maxW);
+  }
+  setZoom(clamp(z, 0.1, 2.5), true);
+}
+
+const isSpread = () => Boolean(state.spread) && state.pages.length > 1;
+
+// Two pages side by side (like a book) or one page per row.
+export function setSpread(on) {
+  state.spread = Boolean(on);
+  pagesEl.classList.toggle("spread", isSpread());
+  if (state.fit) fitZoom();
+  requestAnimationFrame(() => scrollToPage(state.currentPage));
+  emit("view-options");
+}
+
+// How far PageDown moves: one page, or one pair of pages side by side.
+export const pageStep = () => (isSpread() ? 2 : 1);
+
+export function setZoom(z, fromFit = false) {
+  const old = state.zoom;
+  z = clamp(z, 0.1, 5);
+  if (!fromFit) state.fit = false;
+  if (Math.abs(z - old) < 0.001) return;
+  // keep the same spot in view
+  const ratio = viewerEl.scrollTop / Math.max(1, viewerEl.scrollHeight);
+  state.zoom = z;
+  emit("zoom");
+  viewerEl.scrollTop = ratio * viewerEl.scrollHeight;
+}
+
+const rerenderVisible = debounce(() => { for (const v of views.values()) want(v); }, 180);
+
+function applyZoom() {
+  for (const v of views.values()) sizeView(v);
+  rerenderVisible();
+}
+
+function onWheel(e) {
+  if (!mod(e)) return;
+  e.preventDefault();
+  setZoom(state.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+}
+
+function updateCurrent() {
+  if (!viewerEl.clientHeight || state.view !== "edit") return;
+  const mid = viewerEl.getBoundingClientRect().top + viewerEl.clientHeight / 3;
+  let cur = 0, rowTop = -Infinity;
+  state.pages.forEach((p, i) => {
+    const v = views.get(p.key);
+    if (!v) return;
+    const top = v.el.getBoundingClientRect().top;
+    if (top <= mid && top > rowTop + 1) { cur = i; rowTop = top; }
+  });
+  if (cur !== state.currentPage) {
+    state.currentPage = cur;
+    emit("current");
+  }
+}
+
+export function scrollToPage(i, behavior = "auto") {
+  const p = state.pages[clamp(i, 0, state.pages.length - 1)];
+  const v = p && views.get(p.key);
+  if (!v) return;
+  viewerEl.scrollTo({ top: v.el.offsetTop - 28, behavior });
+  state.currentPage = state.pages.indexOf(p);
+  emit("current");
+}
+
+export function scrollToRect(key, rect) {
+  const v = views.get(key);
+  if (!v) return;
+  const top = v.el.offsetTop + rect[1] * state.zoom - viewerEl.clientHeight / 3;
+  viewerEl.scrollTo({ top, behavior: "smooth" });
+}
+
+/* ======================================================================
+   Drawing what the user added
+   ====================================================================== */
+
+function redraw(key) {
+  const v = views.get(key);
+  if (v) drawOverlay(v);
+}
+
+// Dark pages for night reading (set on the root element, so it applies before the first page is drawn).
+export const nightPages = () => document.documentElement.dataset.night === "1";
+// Draws every page again, for instance after switching dark pages on or off.
+export function rerenderAll() {
+  invalidate();
+}
+
+export function redrawAll() {
+  for (const v of views.values()) drawOverlay(v);
+}
+
+function px(n) { return `${n}px`; }
+
+function quadBox(q) {
+  const xs = [q[0], q[2], q[4], q[6]], ys = [q[1], q[3], q[5], q[7]];
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+function drawOverlay(v) {
+  if (editing && editing.key === v.key) return; // keep the text box being typed in
+  v.objs.replaceChildren();
+  for (const o of state.objects[v.key] || []) renderObject(v, o);
+  drawExtras(v);
+  drawSelection(v);
+}
+
+function rotateCss(o) {
+  return o.angle ? `rotate(${-o.angle}deg)` : "";
+}
+
+function renderObject(v, o) {
+  const add = (el) => { el.dataset.id = o.id; v.objs.append(el); return el; };
+  switch (o.type) {
+    case "text":
+    case "edittext": {
+      if (o.type === "edittext") {
+        const c = o.cover;
+        add(h("div", { class: "obj obj-cover", style: { left: px(c.x), top: px(c.y), width: px(c.w), height: px(c.h), "--cover": c.fill || "#fff" } }));
+      }
+      const key = fontKey(o.family, o.bold);
+      ensureFont(key).then(() => {}, () => {});
+      const el = add(h("div", { class: "obj obj-text" + (o.text ? "" : " empty"), style: {
+        left: px(o.x), top: px(o.y), fontSize: px(o.size), fontFamily: cssFamily(key), color: o.color, transform: rotateCss(o),
+      } }));
+      el.textContent = o.text;
+      break;
+    }
+    case "image": {
+      const img = images.get(o.image);
+      add(h("img", { class: "obj obj-image", src: img?.url || "", alt: "", draggable: "false", style: {
+        left: px(o.x), top: px(o.y), width: px(o.w), height: px(o.h), opacity: o.opacity ?? 1, transform: rotateCss(o),
+      } }));
+      break;
+    }
+    case "rect":
+    case "ellipse":
+      add(h("div", { class: "obj obj-box", style: {
+        left: px(o.x), top: px(o.y), width: px(o.w), height: px(o.h),
+        border: o.stroke ? `${o.lineWidth}px solid ${o.stroke}` : "none",
+        background: o.fill || "transparent", borderRadius: o.type === "ellipse" ? "50%" : "0",
+      } }));
+      break;
+    case "whiteout":
+      add(h("div", { class: "obj obj-box obj-whiteout", style: { left: px(o.x), top: px(o.y), width: px(o.w), height: px(o.h) } }));
+      break;
+    case "redact": {
+      const boxes = o.quads ? o.quads.map(quadBox) : [[o.x, o.y, o.x + o.w, o.y + o.h]];
+      const sel = state.selection?.key === v.key && state.selection.id === o.id;
+      boxes.forEach((b, i) => {
+        const el = add(h("div", { class: "obj obj-box obj-redact" + (sel ? " sel" : ""), title: t("Removed for good when you download or print. Select it to see what is under it."), style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]) } }));
+        if (i === 0 && b[3] - b[1] > 11 && b[2] - b[0] > 40) el.append(h("span", {}, t("REDACT")));
+      });
+      break;
+    }
+    case "highlight":
+      for (const q of o.quads) {
+        const b = quadBox(q);
+        add(h("div", { class: `obj obj-hl ${o.style || ""}`, style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]), "--hl": o.color } }));
+      }
+      break;
+    case "line":
+    case "ink": {
+      const svg = document.createElementNS(SVGNS, "svg");
+      svg.setAttribute("class", "obj obj-vec");
+      svg.setAttribute("viewBox", `0 0 ${v.page.w} ${v.page.h}`);
+      svg.setAttribute("width", v.page.w);
+      svg.setAttribute("height", v.page.h);
+      svg.style.cssText = "left:0;top:0;overflow:visible;pointer-events:none";
+      const mk = (tag, attrs) => { const n = document.createElementNS(SVGNS, tag); for (const [k, val] of Object.entries(attrs)) n.setAttribute(k, val); n.style.pointerEvents = "visibleStroke"; n.style.cursor = "move"; n.dataset.id = o.id; svg.append(n); return n; };
+      const stroke = { stroke: o.stroke, "stroke-width": o.lineWidth, "stroke-linecap": "round", "stroke-linejoin": "round", fill: "none" };
+      if (o.type === "ink") {
+        for (const p of o.paths) mk("path", { d: smoothPath(p), ...stroke, opacity: o.opacity ?? 1 });
+        // a wider invisible stroke makes thin lines easy to grab
+        for (const p of o.paths) mk("path", { d: smoothPath(p), stroke: "transparent", "stroke-width": Math.max(8, o.lineWidth + 6), fill: "none" });
+      } else {
+        const { x1, y1, x2, y2 } = o;
+        if (o.arrow) {
+          const ang = Math.atan2(y2 - y1, x2 - x1), len = Math.max(8, o.lineWidth * 4), sp = 0.45;
+          const ex = x2 - len * 0.8 * Math.cos(ang), ey = y2 - len * 0.8 * Math.sin(ang);
+          mk("line", { x1, y1, x2: ex, y2: ey, ...stroke });
+          const n = mk("path", { d: `M${x2} ${y2} L${x2 - len * Math.cos(ang - sp)} ${y2 - len * Math.sin(ang - sp)} L${x2 - len * Math.cos(ang + sp)} ${y2 - len * Math.sin(ang + sp)} Z`, fill: o.stroke, stroke: "none" });
+          n.style.pointerEvents = "visiblePainted";
+        } else {
+          mk("line", { x1, y1, x2, y2, ...stroke });
+        }
+        mk("line", { x1, y1, x2, y2, stroke: "transparent", "stroke-width": Math.max(10, o.lineWidth + 8) });
+      }
+      svg.dataset.id = o.id;
+      v.objs.append(svg);
+      break;
+    }
+    case "note": {
+      const el = add(h("div", { class: "obj obj-note", title: o.text || t("Comment"), style: { left: px(o.x), top: px(o.y) } }));
+      el.append(icon("note", 14));
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+function smoothPath(p) {
+  if (p.length < 4) return "";
+  let d = `M${p[0]} ${p[1]}`;
+  if (p.length === 4) return d + ` L${p[2]} ${p[3]}`;
+  for (let i = 2; i < p.length - 2; i += 2) {
+    const mx = (p[i] + p[i + 2]) / 2, my = (p[i + 1] + p[i + 3]) / 2;
+    d += ` Q${p[i]} ${p[i + 1]} ${mx} ${my}`;
+  }
+  return d + ` L${p[p.length - 2]} ${p[p.length - 1]}`;
+}
+
+/* ---------- page numbers, watermark and search previews ---------- */
+
+function drawExtras(v) {
+  v.extras.replaceChildren();
+  const idx = state.pages.indexOf(v.page);
+  const pn = state.settings.pageNumbers;
+  if (pn && idx + 1 >= (pn.from || 1)) {
+    const total = state.pages.length;
+    const first = Math.max(1, pn.from || 1);
+    const n = (pn.start || 1) + (idx - (first - 1));
+    const shown = total - (first - 1) + (pn.start || 1) - 1;
+    const label = (pn.format || "{n}").replace(/\{n\}/g, n).replace(/\{total\}/g, shown);
+    const size = pn.size || 10, m = pn.margin ?? 28;
+    ensureFont("sans");
+    const tw = measure("sans", size, label);
+    const [vert, hor] = (pn.position || "bottom-center").split("-");
+    const x = hor === "left" ? m : hor === "right" ? v.page.w - m - tw : (v.page.w - tw) / 2;
+    const base = vert === "top" ? m + size * 0.8 : v.page.h - m;
+    const top = base - baselineRatio("sans") * size;
+    v.extras.append(h("div", { class: "preview-pn", style: { left: px(x), top: px(top), fontSize: px(size), fontFamily: cssFamily("sans"), color: pn.color || "#000" } }, label));
+  }
+  const wm = state.settings.watermark;
+  if (wm && wm.text) {
+    ensureFont("sans-bold");
+    const size = wm.size || 60;
+    const ang = ((wm.angle ?? 45) * Math.PI) / 180;
+    const lines = wm.text.split("\n").filter(Boolean);
+    const cx = v.page.w / 2, cy = v.page.h / 2, lh = 1.2 * size;
+    lines.forEach((line, k) => {
+      const tw = measure("sans-bold", size, line);
+      const off = (k - (lines.length - 1) / 2) * lh;
+      const lx = cx + off * Math.sin(ang), ly = cy + off * Math.cos(ang);
+      const bx = lx - (tw / 2) * Math.cos(ang) - size * 0.35 * Math.sin(ang);
+      const by = ly + (tw / 2) * Math.sin(ang) + size * 0.35 * Math.cos(ang);
+      // the element's top-left sits `baseline` above the baseline, along the rotated "up" direction
+      const b = baselineRatio("sans-bold") * size;
+      const left = bx - b * Math.sin(ang), top = by - b * Math.cos(ang);
+      v.extras.append(h("div", { class: "preview-wm", style: {
+        left: px(left), top: px(top), fontSize: px(size), fontFamily: cssFamily("sans-bold"), color: wm.color || "#cc1a1a",
+        opacity: wm.opacity ?? 0.25, transform: `rotate(${-(wm.angle ?? 45)}deg)`,
+      } }, line));
+    });
+  }
+  search.hits.forEach((hit, i) => {
+    if (hit.key !== v.key) return;
+    for (const q of hit.quads) {
+      const b = quadBox(q);
+      v.extras.append(h("div", { class: "search-hit" + (i === search.current ? " current" : ""), style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]) } }));
+    }
+  });
+}
+
+/* ---------- selection box ---------- */
+
+function objectBox(v, o) {
+  switch (o.type) {
+    case "text":
+    case "edittext": {
+      const el = v.objs.querySelector(`.obj-text[data-id="${o.id}"]`);
+      const w = el ? el.offsetWidth : 40, ht = el ? el.offsetHeight : o.size * 1.2;
+      return rotatedBox(o.x, o.y, w, ht, o.angle);
+    }
+    case "image":
+      return rotatedBox(o.x, o.y, o.w, o.h, o.angle);
+    case "rect": case "ellipse": case "whiteout":
+      return [o.x, o.y, o.x + o.w, o.y + o.h];
+    case "redact":
+      if (o.quads) return union(o.quads.map(quadBox));
+      return [o.x, o.y, o.x + o.w, o.y + o.h];
+    case "highlight":
+      return union(o.quads.map(quadBox));
+    case "line": {
+      const pad = o.lineWidth / 2 + 2;
+      return [Math.min(o.x1, o.x2) - pad, Math.min(o.y1, o.y2) - pad, Math.max(o.x1, o.x2) + pad, Math.max(o.y1, o.y2) + pad];
+    }
+    case "ink": {
+      const xs = [], ys = [];
+      o.paths.forEach((p) => p.forEach((n, i) => (i % 2 ? ys : xs).push(n)));
+      const pad = o.lineWidth / 2 + 2;
+      return [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad];
+    }
+    case "note":
+      return [o.x, o.y, o.x + 20, o.y + 20];
+    default:
+      return [0, 0, 0, 0];
+  }
+}
+
+function rotatedBox(x, y, w, ht, angle) {
+  if (!angle) return [x, y, x + w, y + ht];
+  const a = (angle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  // corners of the box rotated about its top-left (visual counter-clockwise rotation, y down)
+  const pts = [[0, 0], [w, 0], [0, ht], [w, ht]].map(([u, t]) => [x + u * c + t * s, y - u * s + t * c]);
+  return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+}
+
+function union(boxes) {
+  return [Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
+}
+
+function drawSelection(v) {
+  v.sel.replaceChildren();
+  const s = state.selection;
+  if (!s || s.key !== v.key) return;
+  const o = findObject(v.key, s.id);
+  if (!o) return;
+  const b = objectBox(v, o);
+  const box = h("div", { class: "selbox", style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]) } });
+  const resizable = ["image", "rect", "ellipse", "whiteout"].includes(o.type) || (o.type === "redact" && !o.quads);
+  if (resizable && !o.angle) for (const c of ["nw", "ne", "sw", "se"]) box.append(h("div", { class: "hd " + c, "data-handle": c }));
+  v.sel.append(box);
+  if (o.type === "line") {
+    for (const [n, x, y] of [["p1", o.x1, o.y1], ["p2", o.x2, o.y2]]) {
+      v.sel.append(h("div", { class: "selbox", style: { left: px(x), top: px(y), width: "0", height: "0", outline: "none" } }, h("div", { class: "hd " + n, "data-handle": n })));
+    }
+  }
+}
+
+export function select(key, id) {
+  state.selection = id ? { key, id } : null;
+  emit("selection");
+}
+
+/* ======================================================================
+   Pointer input
+   ====================================================================== */
+
+function toPage(v, e) {
+  const r = v.layer.getBoundingClientRect();
+  return [(e.clientX - r.left) / state.zoom, (e.clientY - r.top) / state.zoom];
+}
+
+function viewFromEvent(e) {
+  const el = e.target.closest?.(".page");
+  return el ? views.get(el.dataset.key) : null;
+}
+
+const OBJECT_TOOLS = new Set(["select", "text", "edittext", "sign", "image"]);
+
+function onPointerDown(e) {
+  if (e.button !== 0) return;
+  const v = viewFromEvent(e);
+  if (!v) return;
+  if (e.target.closest(".field")) return; // form fields handle themselves
+  if (e.target.closest(".pg-link") && state.tool === "select" && !state.placing) return; // links handle themselves
+  if (editing && e.target === editing.textarea) return;
+  closePopover();
+  const pt = toPage(v, e);
+
+  if (state.placing) {
+    e.preventDefault();
+    return placeImage(v, pt);
+  }
+  const handle = e.target.dataset?.handle;
+  if (handle && state.selection?.key === v.key) {
+    e.preventDefault();
+    return dragHandle(v, e, handle);
+  }
+  const hitId = e.target.closest("[data-id]")?.dataset.id;
+  if (hitId && OBJECT_TOOLS.has(state.tool)) {
+    e.preventDefault();
+    const o = findObject(v.key, hitId);
+    if (editing && editing.id === hitId) return;
+    finishEdit();
+    if (o && state.tool === "text" && (o.type === "text" || o.type === "edittext")) {
+      select(v.key, hitId);
+      return startEdit(v, o);
+    }
+    if (o && o.type === "note") {
+      select(v.key, hitId);
+      return dragMove(v, e, o, () => openNote(v, o));
+    }
+    select(v.key, hitId);
+    return dragMove(v, e, o);
+  }
+  finishEdit();
+  if (state.selection) select(null);
+
+  switch (state.tool) {
+    case "select": e.preventDefault(); return textSelect(v, e, pt, "select");
+    case "highlight": e.preventDefault(); return textSelect(v, e, pt, "highlight");
+    case "text": e.preventDefault(); return addText(v, pt);
+    case "edittext": e.preventDefault(); return editLine(v, pt);
+    case "draw": e.preventDefault(); return drawInk(v, e, pt);
+    case "shapes": e.preventDefault(); return drawShape(v, e, pt, state.style.shape.kind);
+    case "whiteout": e.preventDefault(); return drawShape(v, e, pt, "whiteout");
+    case "redact": e.preventDefault(); return drawShape(v, e, pt, "redact");
+    case "note": e.preventDefault(); return addNote(v, pt);
+    case "sign": emit("need-signature"); return;
+    case "image": emit("need-image"); return;
+    default: return;
+  }
+}
+
+function onDoubleClick(e) {
+  const v = viewFromEvent(e);
+  const id = e.target.closest("[data-id]")?.dataset.id;
+  if (!v || !id) return;
+  const o = findObject(v.key, id);
+  if (o && (o.type === "text" || o.type === "edittext")) startEdit(v, o);
+  if (o && o.type === "note") openNote(v, o);
+}
+
+// Runs a pointer drag; `move(pt)` on every move, `up(pt, moved)` at the end.
+// A cancelled pointer (the browser took over the gesture) ends the drag at the last known point.
+function track(v, e, move, up) {
+  const target = e.target;
+  const pid = e.pointerId;
+  try { target.setPointerCapture?.(pid); } catch { /* not capturable */ }
+  let moved = false;
+  const start = [e.clientX, e.clientY];
+  let last = toPage(v, e);
+  const onMove = (ev) => {
+    if (ev.pointerId !== pid) return;
+    if (!moved && Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) < 3) return;
+    moved = true;
+    last = toPage(v, ev);
+    move(last, ev);
+  };
+  const onUp = (ev) => {
+    if (ev.pointerId !== pid) return;
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onUp);
+    up(ev.type === "pointercancel" ? last : toPage(v, ev), moved, ev);
+  };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+}
+
+/* ---------- moving and resizing ---------- */
+
+function moveObject(o, dx, dy) {
+  switch (o.type) {
+    case "line": o.x1 += dx; o.y1 += dy; o.x2 += dx; o.y2 += dy; break;
+    case "ink": o.paths = o.paths.map((p) => p.map((n, i) => n + (i % 2 ? dy : dx))); break;
+    case "highlight": o.quads = o.quads.map((q) => q.map((n, i) => n + (i % 2 ? dy : dx))); break;
+    case "redact":
+      if (o.quads) o.quads = o.quads.map((q) => q.map((n, i) => n + (i % 2 ? dy : dx)));
+      else { o.x += dx; o.y += dy; }
+      break;
+    case "edittext": o.x += dx; o.y += dy; break; // the cover stays where the old text was
+    default: o.x += dx; o.y += dy;
+  }
+}
+
+function dragMove(v, e, o, onClick) {
+  if (!o) return;
+  const before = clone(state.objects[v.key]);
+  const start = toPage(v, e);
+  let last = start;
+  const live = findObject(v.key, o.id);
+  track(v, e, (pt) => {
+    moveObject(live, pt[0] - last[0], pt[1] - last[1]);
+    last = pt;
+    drawOverlay(v);
+  }, (pt, moved) => {
+    if (moved) editObjects(v.key, t("Move"), () => {}, before);
+    else onClick?.();
+  });
+}
+
+function dragHandle(v, e, handle) {
+  const o = findObject(v.key, state.selection.id);
+  if (!o) return;
+  const before = clone(state.objects[v.key]);
+  const orig = clone(o);
+  const ratio = o.w && o.h ? o.w / o.h : 1;
+  track(v, e, (pt, ev) => {
+    if (o.type === "line") {
+      if (handle === "p1") { o.x1 = pt[0]; o.y1 = pt[1]; } else { o.x2 = pt[0]; o.y2 = pt[1]; }
+      return drawOverlay(v);
+    }
+    let x0 = orig.x, y0 = orig.y, x1 = orig.x + orig.w, y1 = orig.y + orig.h;
+    if (handle.includes("w")) x0 = Math.min(pt[0], x1 - 4);
+    if (handle.includes("e")) x1 = Math.max(pt[0], x0 + 4);
+    if (handle.includes("n")) y0 = Math.min(pt[1], y1 - 4);
+    if (handle.includes("s")) y1 = Math.max(pt[1], y0 + 4);
+    if (o.type === "image" && !ev.shiftKey) {
+      // keep proportions; the corner opposite the handle stays put
+      const w = x1 - x0, ht = w / ratio;
+      if (handle.includes("n")) y0 = y1 - ht; else y1 = y0 + ht;
+    }
+    o.x = x0; o.y = y0; o.w = x1 - x0; o.h = y1 - y0;
+    drawOverlay(v);
+  }, (pt, moved) => { if (moved) editObjects(v.key, t("Resize"), () => {}, before); });
+}
+
+/* ---------- text ---------- */
+
+function newId() { return uid(); }
+
+function addText(v, pt) {
+  const s = state.style.text;
+  const o = { id: newId(), type: "text", x: pt[0], y: pt[1] - s.size * 0.6, size: s.size, family: s.family, bold: s.bold, color: s.color, text: "" };
+  const before = clone(state.objects[v.key] || []);
+  state.objects[v.key] = [...(state.objects[v.key] || []), o];
+  state.selection = { key: v.key, id: o.id };
+  drawOverlay(v);
+  startEdit(v, o, before, true);
+}
+
+export function startEdit(v, o, before = null, isNew = false) {
+  if (typeof v === "string") v = views.get(v);
+  finishEdit();
+  drawOverlay(v);
+  const el = v.objs.querySelector(`.obj-text[data-id="${o.id}"]`);
+  if (!el) return;
+  const key = fontKey(o.family, o.bold);
+  const ta = h("textarea", { class: "obj obj-text", spellcheck: "true", wrap: "off", "aria-label": t("Text"), placeholder: t("Type here"), style: {
+    left: px(o.x), top: px(o.y), fontSize: px(o.size), fontFamily: cssFamily(key), color: o.color, transform: rotateCss(o), lineHeight: "1.2",
+  } });
+  ta.value = o.text;
+  el.style.visibility = "hidden";
+  v.objs.append(ta);
+  editing = { key: v.key, id: o.id, textarea: ta, mirror: el, before: before || clone(state.objects[v.key]), isNew };
+  const fit = () => {
+    el.textContent = ta.value + (ta.value.endsWith("\n") || !ta.value ? "​" : "");
+    ta.style.width = px(Math.max(el.offsetWidth + o.size * 0.6, o.size));
+    ta.style.height = px(el.offsetHeight);
+  };
+  ta.addEventListener("input", () => { o.text = ta.value; fit(); drawSelection(v); });
+  ta.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" || (ev.key === "Enter" && mod(ev))) { ev.preventDefault(); finishEdit(); }
+    ev.stopPropagation();
+  });
+  ta.addEventListener("blur", () => setTimeout(() => { if (editing && editing.textarea === ta && document.activeElement !== ta) finishEdit(); }, 120));
+  ensureFont(key).then(fit, fit);
+  fit();
+  setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
+  emit("editing", true);
+}
+
+export function finishEdit() {
+  if (!editing) return;
+  const { key, id, textarea, before, isNew } = editing;
+  editing = null;
+  textarea.remove();
+  const list = state.objects[key] || [];
+  const o = list.find((x) => x.id === id);
+  if (o) {
+    o.text = o.text.replace(/\s+$/, "");
+    if (!o.text && o.type === "text") {
+      state.objects[key] = list.filter((x) => x.id !== id);
+      if (!isNew) editObjects(key, t("Delete text"), () => {}, before);
+      state.selection = null;
+    } else {
+      editObjects(key, isNew ? t("Add text") : t("Edit text"), () => {}, before);
+    }
+  }
+  emit("objects", key);
+  emit("selection");
+  emit("editing", false);
+}
+
+export const isEditing = () => Boolean(editing);
+
+async function checkEditable() {
+  const p = state.pages[state.currentPage];
+  const v = p && views.get(p.key);
+  if (!v) return;
+  try { if (!(await pageLines(v)).length && state.tool === "edittext") offerOcr(); } catch { /* the click will tell */ }
+}
+
+/* ---------- edit existing text (one line at a time) ---------- */
+
+async function pageLines(v) {
+  if (!v.lines) v.lines = await call("lines", [v.page.src, v.page.index]);
+  return v.lines;
+}
+
+function lineAt(lines, pt) {
+  return lines.find((l) => pt[0] >= l.bbox[0] - 2 && pt[0] <= l.bbox[2] + 2 && pt[1] >= l.bbox[1] - 1 && pt[1] <= l.bbox[3] + 1);
+}
+
+let hoverEl = null;
+function clearHover() { hoverEl?.remove(); hoverEl = null; }
+
+const onHover = throttle(async (e) => {
+  if (state.tool !== "edittext" || editing) return clearHover();
+  const v = viewFromEvent(e);
+  if (!v) return clearHover();
+  const pt = toPage(v, e);
+  const l = lineAt(await pageLines(v), pt);
+  clearHover();
+  if (!l || l.wmode || Math.abs(l.dir[1]) > 0.01) return;
+  hoverEl = h("div", { class: "line-hover", style: { left: px(l.bbox[0] - 1), top: px(l.bbox[1] - 1), width: px(l.bbox[2] - l.bbox[0] + 2), height: px(l.bbox[3] - l.bbox[1] + 2) } });
+  v.extras.append(hoverEl);
+}, 60);
+
+const toHex = (c) => "#" + (c || [0, 0, 0]).slice(0, 3).map((x) => Math.round(clamp(x, 0, 1) * 255).toString(16).padStart(2, "0")).join("");
+
+// A page without any text is a picture: a scan or a photo of paper.
+function offerOcr() {
+  toast(t("This page is a picture (a scan or photo), so its words are pixels, not text. Read the text first, then click a line."), "info", 9000,
+    { label: t("Read the text (OCR)"), run: () => emit("open-ocr") });
+}
+
+// The colours of the paper and of the ink around a line, read from the rendered page.
+function sampleColors(v, b) {
+  const s = v.scale;
+  if (!s || !v.canvas.width || !v.canvas.dataset.rendered) return null;
+  const x0 = Math.max(0, Math.floor((b[0] - 2) * s)), y0 = Math.max(0, Math.floor((b[1] - 2) * s));
+  const x1 = Math.min(v.canvas.width, Math.ceil((b[2] + 2) * s)), y1 = Math.min(v.canvas.height, Math.ceil((b[3] + 2) * s));
+  if (x1 - x0 < 3 || y1 - y0 < 3) return null;
+  let data;
+  try { data = v.canvas.getContext("2d").getImageData(x0, y0, x1 - x0, y1 - y0).data; } catch { return null; }
+  const step = Math.max(1, Math.floor(data.length / 4 / 40000)) * 4;
+  const px = [];
+  const night = nightPages();
+  for (let i = 0; i < data.length; i += step) {
+    let r = data[i], g = data[i + 1], bl = data[i + 2];
+    if (night) {
+      // undo the dark-page colours, to get the paper and ink as they are in the file
+      const y2 = 0.299 * r + 0.587 * g + 0.114 * bl, d = ((225 - y2) * 255) / 193 - y2;
+      r = Math.max(0, Math.min(255, r + d)); g = Math.max(0, Math.min(255, g + d)); bl = Math.max(0, Math.min(255, bl + d));
+    }
+    px.push([r, g, bl, 0.299 * r + 0.587 * g + 0.114 * bl]);
+  }
+  px.sort((a, c) => a[3] - c[3]);
+  const avg = (from, to) => {
+    const a = Math.floor(from * px.length), z = Math.max(a + 1, Math.floor(to * px.length));
+    const sum = [0, 0, 0];
+    for (let i = a; i < z; i++) for (let k = 0; k < 3; k++) sum[k] += px[i][k];
+    return "#" + sum.map((x) => Math.round(x / (z - a)).toString(16).padStart(2, "0")).join("");
+  };
+  // most pixels around a line are paper: the middle-bright ones give its typical colour; the darkest are ink
+  return { paper: avg(0.45, 0.85), ink: avg(0, 0.08) };
+}
+
+async function editLine(v, pt) {
+  const lines = await pageLines(v);
+  if (!lines.length) return offerOcr();
+  const l = lineAt(lines, pt);
+  if (!l) return toast(t("Click on a line of text to change it."));
+  if (l.wmode || Math.abs(l.dir[1]) > 0.01) return toast(t("Only straight, horizontal lines can be edited."));
+  const family = l.font.mono ? "mono" : l.font.serif ? "serif" : "sans";
+  const key = fontKey(family, l.font.bold);
+  await ensureFont(key).catch(() => {});
+  // On a scan or photo the visible words are pixels: cover them in the paper's colour and write in the ink's colour.
+  const scan = Boolean(l.invisible);
+  // OCR sizes words by their box (capital top to descender bottom), about 0.86 of the real font size
+  const size = Math.round((scan ? Math.min(l.size / 0.86, (l.bbox[3] - l.bbox[1]) * 1.15) : l.size) * 10) / 10;
+  const colors = sampleColors(v, l.bbox);
+  const pad = scan ? (l.bbox[3] - l.bbox[1]) * 0.08 : 0;
+  const o = {
+    id: newId(), type: "edittext", family, bold: l.font.bold, size, color: scan && colors ? colors.ink : toHex(l.color),
+    x: l.origin[0], y: l.origin[1] - baselineRatio(key) * size,
+    text: l.text.replace(/\s+$/, ""),
+    cover: { x: l.bbox[0] - 0.5 - pad, y: l.bbox[1] - pad, w: l.bbox[2] - l.bbox[0] + 1 + 2 * pad, h: l.bbox[3] - l.bbox[1] + 2 * pad, fill: colors?.paper || "#ffffff" },
+    scan,
+  };
+  const before = clone(state.objects[v.key] || []);
+  state.objects[v.key] = [...(state.objects[v.key] || []), o];
+  state.selection = { key: v.key, id: o.id };
+  clearHover();
+  drawOverlay(v);
+  startEdit(v, o, before, true);
+}
+
+/* ---------- text selection: copy, highlight, redact ---------- */
+
+function textSelect(v, e, start, mode) {
+  let quads = [], text = "";
+  const tmp = h("div", { class: "pg-temp" });
+  v.extras.append(tmp);
+  const show = () => {
+    tmp.replaceChildren(...quads.map((q) => {
+      const b = quadBox(q);
+      return h("div", { class: "temp-sel", style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]) } });
+    }));
+  };
+  let seq = 0, lastPt = start;
+  const query = throttle(async (pt) => {
+    const my = ++seq;
+    const r = await call("selection", [v.page.src, v.page.index, start, pt]);
+    if (my !== seq) return;
+    quads = r.quads; text = r.text;
+    show();
+  }, 50);
+  track(v, e, (pt) => { lastPt = pt; query(pt); }, async (pt, moved, ev) => {
+    if (!moved) { tmp.remove(); return; }
+    const r = await call("selection", [v.page.src, v.page.index, start, pt]);
+    quads = r.quads; text = r.text;
+    tmp.remove();
+    if (mode === "highlight") {
+      if (quads.length) return addHighlight(v, quads);
+      // No text under the pointer (a picture, a scan, a photo): highlight the dragged box, at least one line high.
+      const b = [Math.min(start[0], pt[0]), Math.min(start[1], pt[1]), Math.max(start[0], pt[0]), Math.max(start[1], pt[1])];
+      if (b[2] - b[0] <= 4) return;
+      if (b[3] - b[1] < 12) { const mid = (b[1] + b[3]) / 2; b[1] = mid - 7; b[3] = mid + 7; }
+      addHighlight(v, [[b[0], b[1], b[2], b[1], b[0], b[3], b[2], b[3]]]);
+      return;
+    }
+    if (!quads.length) return;
+    show();
+    v.extras.append(tmp);
+    openSelectionPopover(v, quads, text, ev, tmp);
+  });
+}
+
+function addHighlight(v, quads, style = "highlight") {
+  const color = state.style.highlight.color;
+  editObjects(v.key, t("Highlight"), (list) => list.push({ id: newId(), type: "highlight", style: style === "highlight" ? "" : style, quads, color }));
+}
+
+function openSelectionPopover(v, quads, text, ev, tmp) {
+  const act = (fn) => () => { closePopover(); fn(); };
+  const pop = h("div", { class: "popover", role: "toolbar" },
+    h("button", { onclick: act(async () => { try { await navigator.clipboard.writeText(text); toast(t("Copied")); } catch { toast(t("Copy was blocked by the browser."), "error"); } }) }, icon("copy", 16), t("Copy")),
+    h("button", { onclick: act(() => addHighlight(v, quads)) }, icon("highlight", 16), t("Highlight")),
+    h("button", { onclick: act(() => addHighlight(v, quads, "underline")) }, t("Underline")),
+    h("button", { onclick: act(() => addHighlight(v, quads, "strike")) }, t("Strike")),
+    h("button", { class: "danger", onclick: act(() => editObjects(v.key, t("Mark for redaction"), (l) => l.push({ id: newId(), type: "redact", quads }))) }, icon("redact", 16), t("Redact")),
+  );
+  showPopover(pop, ev.clientX, ev.clientY + 14, () => tmp.remove());
+}
+
+function showPopover(el, x, y, onClose) {
+  closePopover();
+  document.body.append(el);
+  const r = el.getBoundingClientRect();
+  el.style.left = px(clamp(x - r.width / 2, 8, window.innerWidth - r.width - 8));
+  el.style.top = px(clamp(y, 8, window.innerHeight - r.height - 8));
+  popover = { el, onClose };
+  setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
+}
+
+function outside(e) {
+  if (popover && !popover.el.contains(e.target)) closePopover();
+}
+
+export function closePopover() {
+  if (!popover) return;
+  document.removeEventListener("pointerdown", outside, true);
+  popover.el.remove();
+  popover.onClose?.();
+  popover = null;
+}
+
+/* ---------- drawing ---------- */
+
+function drawInk(v, e, start) {
+  const s = state.style.draw;
+  const path = [start[0], start[1]];
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${v.page.w} ${v.page.h}`);
+  svg.setAttribute("width", v.page.w);
+  svg.setAttribute("height", v.page.h);
+  svg.style.cssText = "position:absolute;left:0;top:0;overflow:visible;pointer-events:none";
+  const p = document.createElementNS(SVGNS, "path");
+  p.setAttribute("fill", "none");
+  p.setAttribute("stroke", s.color);
+  p.setAttribute("stroke-width", s.width);
+  p.setAttribute("stroke-linecap", "round");
+  p.setAttribute("stroke-linejoin", "round");
+  svg.append(p);
+  v.extras.append(svg);
+  track(v, e, (pt) => {
+    const lx = path[path.length - 2], ly = path[path.length - 1];
+    if (Math.hypot(pt[0] - lx, pt[1] - ly) < 1.2 / state.zoom) return;
+    path.push(pt[0], pt[1]);
+    p.setAttribute("d", smoothPath(path));
+  }, (pt, moved) => {
+    svg.remove();
+    if (path.length === 2) path.push(start[0] + 0.5, start[1] + 0.5);
+    editObjects(v.key, t("Draw"), (l) => l.push({ id: newId(), type: "ink", paths: [path.map((n) => Math.round(n * 100) / 100)], stroke: s.color, lineWidth: s.width }));
+  });
+}
+
+function drawShape(v, e, start, kind) {
+  const box = h("div", { class: "drag-box" });
+  v.extras.append(box);
+  const s = state.style.shape;
+  let svg = null, ln = null;
+  if (kind === "line" || kind === "arrow") {
+    svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${v.page.w} ${v.page.h}`);
+    svg.setAttribute("width", v.page.w);
+    svg.setAttribute("height", v.page.h);
+    svg.style.cssText = "position:absolute;left:0;top:0;overflow:visible;pointer-events:none";
+    ln = document.createElementNS(SVGNS, "line");
+    ln.setAttribute("stroke", s.color);
+    ln.setAttribute("stroke-width", s.width);
+    ln.setAttribute("stroke-linecap", "round");
+    svg.append(ln);
+    v.extras.append(svg);
+    box.remove();
+  }
+  const rect = (pt) => [Math.min(start[0], pt[0]), Math.min(start[1], pt[1]), Math.abs(pt[0] - start[0]), Math.abs(pt[1] - start[1])];
+  track(v, e, (pt, ev) => {
+    if (ln) {
+      let [x2, y2] = pt;
+      if (ev.shiftKey) { // snap to 45 degrees
+        const a = Math.round(Math.atan2(y2 - start[1], x2 - start[0]) / (Math.PI / 4)) * (Math.PI / 4), d = Math.hypot(x2 - start[0], y2 - start[1]);
+        x2 = start[0] + d * Math.cos(a); y2 = start[1] + d * Math.sin(a);
+      }
+      ln.setAttribute("x1", start[0]); ln.setAttribute("y1", start[1]); ln.setAttribute("x2", x2); ln.setAttribute("y2", y2);
+      ln.dataset.end = `${x2},${y2}`;
+      return;
+    }
+    const [x, y, w, ht] = rect(pt);
+    Object.assign(box.style, { left: px(x), top: px(y), width: px(w), height: px(ht) });
+  }, (pt, moved) => {
+    box.remove();
+    svg?.remove();
+    if (!moved) {
+      if (kind === "redact" || kind === "whiteout") toast(kind === "redact" ? t("Drag over the area you want to remove.") : t("Drag over the area you want to cover."));
+      return;
+    }
+    if (ln) {
+      const [x2, y2] = (ln.dataset.end || `${pt[0]},${pt[1]}`).split(",").map(Number);
+      if (Math.hypot(x2 - start[0], y2 - start[1]) < 3) return;
+      return editObjects(v.key, t("Add line"), (l) => l.push({ id: newId(), type: "line", x1: start[0], y1: start[1], x2, y2, stroke: s.color, lineWidth: s.width, arrow: kind === "arrow" }));
+    }
+    const [x, y, w, ht] = rect(pt);
+    if (w < 3 || ht < 3) return;
+    const o = { id: newId(), x, y, w, h: ht };
+    if (kind === "whiteout") Object.assign(o, { type: "whiteout" });
+    else if (kind === "redact") Object.assign(o, { type: "redact" });
+    else Object.assign(o, { type: kind, stroke: s.color, fill: s.fill || null, lineWidth: s.width });
+    editObjects(v.key, kind === "redact" ? t("Mark for redaction") : kind === "whiteout" ? "White-out" : t("Add shape"), (l) => l.push(o));
+    // a new redaction stays unselected, so it shows solid black at once (selected ones turn see-through)
+    if (kind !== "redact") select(v.key, o.id);
+  });
+}
+
+/* ---------- notes ---------- */
+
+function addNote(v, pt) {
+  const o = { id: newId(), type: "note", x: pt[0] - 10, y: pt[1] - 10, text: "" };
+  editObjects(v.key, t("Add comment"), (l) => l.push(o));
+  select(v.key, o.id);
+  openNote(v, findObject(v.key, o.id), true);
+}
+
+function openNote(v, o, isNew = false) {
+  const ta = h("textarea", { placeholder: t("Write a comment"), "aria-label": t("Comment") });
+  ta.value = o.text || "";
+  const save = () => {
+    const text = ta.value.trim();
+    if (text !== (o.text || "")) editObjects(v.key, t("Edit comment"), (l) => { const x = l.find((n) => n.id === o.id); if (x) x.text = text; });
+    closePopover();
+  };
+  const del = () => { editObjects(v.key, t("Delete comment"), (l) => l.splice(l.findIndex((n) => n.id === o.id), 1)); closePopover(); };
+  const pop = h("div", { class: "popover note-pop" }, ta, h("div", {},
+    h("button", { class: "ghost danger", onclick: del }, t("Delete")),
+    h("button", { class: "primary", onclick: save }, t("Save"))));
+  const r = v.layer.getBoundingClientRect();
+  showPopover(pop, r.left + (o.x + 10) * state.zoom, r.top + (o.y + 26) * state.zoom);
+  setTimeout(() => ta.focus(), 30);
+}
+
+/* ---------- placing signatures and pictures ---------- */
+
+export function startPlacing(imageId, w, ht) {
+  state.placing = { imageId, w, h: ht };
+  document.getElementById("app").dataset.placing = "1";
+  toast(t("Click on the page where it should go. Press Esc to cancel."));
+  emit("placing");
+}
+
+export function cancelPlacing() {
+  if (!state.placing) return;
+  state.placing = null;
+  delete document.getElementById("app").dataset.placing;
+  for (const v of views.values()) v.extras.querySelector(".ghost-img")?.remove();
+  emit("placing");
+}
+
+pagesMoveGhost();
+function pagesMoveGhost() {
+  document.addEventListener("pointermove", (e) => {
+    if (!state.placing) return;
+    const v = viewFromEvent(e);
+    for (const x of views.values()) if (x !== v) x.extras.querySelector(".ghost-img")?.remove();
+    if (!v) return;
+    const pt = toPage(v, e);
+    let g = v.extras.querySelector(".ghost-img");
+    const img = images.get(state.placing.imageId);
+    if (!g) { g = h("img", { class: "ghost-img", src: img?.url || "", alt: "" }); v.extras.append(g); }
+    const { w, h: ht } = placedSize(v, state.placing);
+    Object.assign(g.style, { left: px(pt[0] - w / 2), top: px(pt[1] - ht / 2), width: px(w), height: px(ht) });
+  });
+}
+
+function placedSize(v, p) {
+  const maxW = Math.min(p.w, v.page.w * 0.6);
+  const scale = Math.min(1, maxW / p.w, (v.page.h * 0.5) / p.h);
+  return { w: p.w * scale, h: p.h * scale };
+}
+
+function placeImage(v, pt) {
+  const p = state.placing;
+  const { w, h: ht } = placedSize(v, p);
+  const o = { id: newId(), type: "image", image: p.imageId, x: pt[0] - w / 2, y: pt[1] - ht / 2, w, h: ht };
+  cancelPlacing();
+  editObjects(v.key, t("Add picture"), (l) => l.push(o));
+  select(v.key, o.id);
+}
+
+/* ---------- forms ---------- */
+
+/* ---------- links: click to follow, with the Select tool ---------- */
+
+async function loadLinks(v) {
+  if (v.links || v.loadingLinks) return;
+  v.loadingLinks = true;
+  try {
+    v.links = await call("links", [v.page.src, v.page.index]);
+  } catch {
+    v.links = [];
+  } finally {
+    v.loadingLinks = false;
+  }
+  if (views.get(v.key) === v) drawLinks(v);
+}
+
+const SAFE_LINK = /^(https?:|mailto:)/i;
+
+function drawLinks(v) {
+  v.linksEl.replaceChildren(...(v.links || []).map((l) => {
+    const external = SAFE_LINK.test(l.uri);
+    if (!external && l.page < 0) return null;
+    const a = h("a", { class: "pg-link", style: { left: px(l.x), top: px(l.y), width: px(l.w), height: px(l.h) } });
+    if (external) {
+      a.href = l.uri;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.title = l.uri;
+    } else {
+      a.href = "#";
+      a.addEventListener("pointerenter", () => {
+        const i = state.pages.findIndex((p) => p.src === v.page.src && p.index === l.page);
+        a.title = i >= 0 ? t("Go to page {0}", { "0": i + 1 }) : t("That page is not in this document any more");
+      });
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        const i = state.pages.findIndex((p) => p.src === v.page.src && p.index === l.page);
+        if (i >= 0) scrollToPage(i);
+      });
+    }
+    return a;
+  }));
+}
+
+async function loadForms(v) {
+  const src = state.sources.get(v.page.src);
+  if (!src?.hasForm || v.widgets || v.loadingForms) return;
+  v.loadingForms = true;
+  try {
+    v.widgets = await call("widgets", [v.page.src, v.page.index]);
+    drawForms(v);
+  } finally {
+    v.loadingForms = false;
+  }
+}
+
+function drawForms(v) {
+  v.forms.replaceChildren();
+  (v.widgets || []).forEach((w) => {
+    const [x0, y0, x1, y1] = w.rect;
+    const style = { left: px(x0), top: px(y0), width: px(x1 - x0), height: px(y1 - y0) };
+    const fs = Math.max(6, Math.min(12, (y1 - y0) * 0.62));
+    let el;
+    if (w.type === "text") {
+      el = w.multiline ? h("textarea", { class: "field" }) : h("input", { class: "field", type: w.password ? "password" : "text" });
+      el.value = w.value || "";
+      if (w.maxLen > 0) el.maxLength = w.maxLen;
+      el.style.fontSize = px(w.multiline ? Math.min(fs, 11) : fs);
+      el.addEventListener("input", debounce(() => setField(v, w.i, el.value), 350));
+      el.addEventListener("change", () => setField(v, w.i, el.value));
+    } else if (w.type === "checkbox" || w.type === "radiobutton") {
+      el = h("input", { class: "field field-check" + (w.type === "radiobutton" ? " radio" : ""), type: "checkbox" });
+      el.checked = w.checked;
+      el.addEventListener("change", () => setField(v, w.i, el.checked));
+    } else if (w.type === "combobox" || w.type === "listbox") {
+      el = h("select", { class: "field" }, (w.options || []).map((opt) => h("option", { value: opt }, opt)));
+      if (!(w.options || []).includes(w.value)) el.prepend(h("option", { value: "" }, ""));
+      el.value = w.value || "";
+      el.style.fontSize = px(fs);
+      el.addEventListener("change", () => setField(v, w.i, el.value));
+    } else {
+      return; // buttons and signature fields are left as drawn
+    }
+    if (w.readOnly) el.disabled = true;
+    el.title = w.label || w.name || "";
+    el.setAttribute("aria-label", w.label || w.name || t("Form field"));
+    el.dataset.widget = String(w.i);
+    Object.assign(el.style, style);
+    v.forms.append(el);
+  });
+}
+
+async function setField(v, i, value) {
+  try {
+    const before = v.widgets?.[i]?.value;
+    v.widgets = await call("setWidget", [v.page.src, v.page.index, i, value]);
+    for (const w of v.widgets) {
+      const el = v.forms.querySelector(`[data-widget="${w.i}"]`);
+      if (!el || document.activeElement === el) continue;
+      if (el.type === "checkbox") el.checked = w.checked; else el.value = w.value || "";
+    }
+    if (before !== v.widgets[i]?.value) state.dirty = true;
+    // other pages may show the same field (same name), so refresh them too
+    for (const other of views.values()) if (other !== v && other.page.src === v.page.src && other.widgets) { other.widgets = null; loadForms(other); }
+    emit("form-changed");
+  } catch (err) {
+    toast(t("Could not fill that field: ") + err.message, "error");
+  }
+}
+
+/* ---------- keyboard ---------- */
+
+function onKey(e) {
+  if (e.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+  if (e.key === "Escape") {
+    if (state.placing) return cancelPlacing();
+    closePopover();
+    if (state.selection) return select(null);
+    if (state.tool !== "select") return emit("set-tool", "select");
+    return emit("escape-idle");
+  }
+  const s = state.selection;
+  if (s && (e.key === "Delete" || e.key === "Backspace")) {
+    e.preventDefault();
+    return deleteSelected();
+  }
+  if (s && e.key.startsWith("Arrow")) {
+    e.preventDefault();
+    const d = e.shiftKey ? 10 : 1;
+    const dx = e.key === "ArrowLeft" ? -d : e.key === "ArrowRight" ? d : 0;
+    const dy = e.key === "ArrowUp" ? -d : e.key === "ArrowDown" ? d : 0;
+    editObjects(s.key, t("Move"), (l) => { const o = l.find((x) => x.id === s.id); if (o) moveObject(o, dx, dy); });
+    return;
+  }
+  if (s && e.key === "Enter") {
+    const o = findObject(s.key, s.id);
+    if (o && (o.type === "text" || o.type === "edittext")) { e.preventDefault(); startEdit(views.get(s.key), o); }
+  }
+}
+
+export function deleteSelected() {
+  const s = state.selection;
+  if (!s) return;
+  state.selection = null;
+  editObjects(s.key, t("Delete"), (l) => { const i = l.findIndex((x) => x.id === s.id); if (i >= 0) l.splice(i, 1); });
+  emit("selection");
+}
+
+// Applies a style change to the selected object (font size, colour...).
+export function updateSelected(label, fn) {
+  const s = state.selection;
+  if (!s) return false;
+  const o = findObject(s.key, s.id);
+  if (!o) return false;
+  if (editing && editing.id === o.id) {
+    fn(o);
+    const ta = editing.textarea;
+    const key = fontKey(o.family, o.bold);
+    Object.assign(ta.style, { fontSize: px(o.size), fontFamily: cssFamily(key), color: o.color });
+    Object.assign(editing.mirror.style, { fontSize: px(o.size), fontFamily: cssFamily(key), color: o.color });
+    ensureFont(key).then(() => ta.dispatchEvent(new Event("input")));
+    return true;
+  }
+  editObjects(s.key, label, (l) => { const x = l.find((n) => n.id === s.id); if (x) fn(x); });
+  return true;
+}
+
+export const viewFor = (key) => views.get(key);
+export const currentKey = () => state.pages[state.currentPage]?.key;

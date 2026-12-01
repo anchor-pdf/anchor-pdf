@@ -1,0 +1,304 @@
+// Engine tests in Node: node tests/engine.test.mjs <fixtures-dir> <out-dir>
+import * as mupdf from "../vendor/mupdf/mupdf.js";
+import { createEngine } from "../src/engine.js";
+import { buildDocx } from "../src/docx.js";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const FIX = process.argv[2] || join(here, "fixtures");
+const OUT = process.argv[3] || join(here, "out");
+mkdirSync(OUT, { recursive: true });
+
+const engine = createEngine(mupdf, {
+  loadFont: async (file) => new Uint8Array(readFileSync(join(here, "..", "fonts", file))),
+  warn: (m) => console.warn("warn:", m),
+});
+const read = (f) => new Uint8Array(readFileSync(join(FIX, f)));
+const save = (f, bytes) => writeFileSync(join(OUT, f), bytes);
+let failures = 0;
+const check = (cond, msg) => { console.log((cond ? "PASS " : "FAIL ") + msg); if (!cond) failures++; };
+
+// 0. navigation: bookmarks, links and properties
+{
+  const nav = engine.open(read("nav.pdf"), "nav.pdf");
+  const ol = engine.outline(nav.id);
+  check(ol.length === 3 && ol[2].title === "Chapter 2" && ol[2].page === 2, `outline: ${ol.map((o) => `${o.title}@${o.page}`).join(", ")}`);
+  check(ol[2].children.length === 1 && ol[2].children[0].page === 3, "outline child: Section 2.1 on page 4");
+  const ln = engine.links(nav.id, 0);
+  const internal = ln.find((l) => !l.uri), external = ln.find((l) => l.uri);
+  check(internal && internal.page === 2 && internal.w > 50, `internal link to page 3: ${JSON.stringify(internal)}`);
+  check(external && external.uri === "https://example.com/", `external link: ${external?.uri}`);
+  const pr = engine.props(nav.id);
+  check(pr.title === "Navigation test" && pr.author === "Anchor PDF tests" && /PDF/.test(pr.format), `properties: ${pr.title}, ${pr.author}, ${pr.format}`);
+  check(engine.outline(engine.blank(595, 842).id).length === 0, "blank page has no outline");
+  engine.close(nav.id);
+}
+
+// 1. open and inspect
+const s = engine.open(read("sample.pdf"), "sample.pdf");
+check(s.pageCount === 3, `open sample: ${s.pageCount} pages, title "${s.title}"`);
+check(Math.round(s.pages[2].w) === 842 && Math.round(s.pages[2].h) === 595, `rotated page 3 reported landscape ${JSON.stringify(s.pages[2])}`);
+const r = engine.render(s.id, 0, 1);
+check(r.width === 596 && r.pixels.length === r.width * r.height * 4, `render page 1: ${r.width}x${r.height}`);
+const ln = engine.lines(s.id, 0);
+check(ln.length > 10 && /Sample contract/.test(ln[0].text), `lines: ${ln.length}, first "${ln[0].text}" size ${ln[0].size.toFixed(1)} font ${ln[0].font.name}`);
+const hits = engine.search(s.id, "IBAN");
+check(hits.length === 3, `search IBAN: ${hits.length} hits`);
+const lb = ln[3].bbox; const sel = engine.selection(s.id, 0, [lb[0] + 1, (lb[1] + lb[3]) / 2], [lb[2] - 1, (lb[1] + lb[3]) / 2]);
+check(sel.text.length > 5, `selection text "${sel.text.slice(0, 40)}"`);
+
+// 2. edits on the original file (in-place path)
+const imgInfo = engine.registerImage("sig1", read("photo_small.png"));
+check(imgInfo.w === 1200, "register image");
+const ibanLine = ln.find((l) => l.text.includes("IBAN"));
+const p0 = hits.filter((h) => h.page === 0)[0];
+const edits = {
+  "k0": [
+    { type: "text", x: 72, y: 700, size: 14, font: "sans", color: [0, 0, 0.6], lines: ["Elif Şahin — Școală Țară", "İlk, Işık, ğüöç"] },
+    { type: "text", x: 320, y: 60, size: 28, font: "script-2", color: [0.1, 0.1, 0.4], lines: ["Jan Peeters"] },
+    { type: "image", image: "sig1", x: 360, y: 640, w: 180, h: 120 },
+    { type: "rect", x: 60, y: 120, w: 200, h: 40, stroke: [1, 0, 0], lineWidth: 2 },
+    { type: "ellipse", x: 300, y: 120, w: 120, h: 50, stroke: [0, 0.5, 0], fill: [0.8, 1, 0.8] },
+    { type: "line", x1: 60, y1: 200, x2: 260, y2: 240, stroke: [0, 0, 1], lineWidth: 2, arrow: true },
+    { type: "ink", stroke: [0.5, 0, 0.5], lineWidth: 2, paths: [[400, 300, 420, 310, 440, 305, 460, 330, 480, 320]] },
+    { type: "whiteout", x: 70, y: 250, w: 150, h: 16 },
+    { type: "highlight", quads: engine.search(s.id, "quick brown fox")[0].quads, color: [1, 0.9, 0] },
+    { type: "redact", mode: "all", quads: p0.quads.length ? [ibanLine ? [ibanLine.bbox[0], ibanLine.bbox[1], ibanLine.bbox[2], ibanLine.bbox[1], ibanLine.bbox[0], ibanLine.bbox[3], ibanLine.bbox[2], ibanLine.bbox[3]] : p0.quads[0]] : [] },
+    { type: "note", x: 500, y: 40, text: "Check this clause" },
+  ],
+  "k2": [
+    { type: "text", x: 60, y: 80, size: 18, font: "serif-bold", color: [0.6, 0, 0], lines: ["On the rotated page: Ş ğ ș ț"] },
+  ],
+};
+// fix the redact quad: the IBAN line bbox as a quad
+if (ibanLine) {
+  const [x0, y0, x1, y1] = [ibanLine.bbox.x ?? ibanLine.bbox[0], ibanLine.bbox.y ?? ibanLine.bbox[1], 0, 0];
+}
+const lineBox = (l) => {
+  const b = Array.isArray(l.bbox) ? l.bbox : [l.bbox.x, l.bbox.y, l.bbox.x + l.bbox.w, l.bbox.y + l.bbox.h];
+  return { x: b[0], y: b[1], w: b[2] - b[0], h: b[3] - b[1] };
+};
+edits.k0 = edits.k0.filter((o) => o.type !== "redact");
+edits.k0.push({ type: "redact", mode: "all", ...lineBox(ibanLine) });
+// "edit text": replace line 4 of page 1 with new words
+const l4 = ln.find((l) => l.text.startsWith("Line 4:"));
+edits.k0.push({ type: "redact", mode: "text", ...lineBox(l4) });
+edits.k0.push({ type: "text", x: l4.origin[0], y: l4.origin[1], size: l4.size, font: "sans", color: [0, 0, 0], lines: ["Line 4 was edited by Anchor PDF ✓"] });
+
+const pages = [0, 1, 2].map((i) => ({ src: s.id, index: i, key: "k" + i }));
+let t0 = Date.now();
+const b1 = await engine.build({
+  pages,
+  objects: edits,
+  pageNumbers: { position: "bottom-center", format: "Page {n} of {total}", size: 9 },
+  watermark: { text: "CONFIDENTIAL", size: 64, opacity: 0.2, angle: 45 },
+});
+save("edited.pdf", b1.bytes);
+check(b1.bytes.length > 1000, `build edited.pdf ${(b1.bytes.length / 1024).toFixed(0)} KB in ${Date.now() - t0} ms`);
+
+// verify the result with MuPDF itself
+const e1 = engine.open(b1.bytes, "edited.pdf");
+const txt = engine.text(e1.id);
+check(!txt.split("\f")[0].includes("BE71") && txt.split("\f")[1].includes("BE71"), "redacted IBAN is gone from page 1 only");
+check(txt.includes("Elif Şahin") && txt.includes("Școală Țară") && txt.includes("İlk"), "Turkish and Romanian text is extractable");
+check(txt.includes("Line 4 was edited"), "edited line text present");
+check(!/Line 4: Lorem/.test(txt.split("\f")[0]), "old line 4 text removed");
+check(txt.includes("Page 1 of 3") && txt.includes("Page 3 of 3"), "page numbers present");
+check(txt.includes("CONFIDENTIAL"), "watermark text present");
+check(txt.includes("On the rotated page"), "text on rotated page present");
+const rr = engine.renderPng(e1.id, 0, 1.2); save("edited-p1.png", rr.png);
+const rr3 = engine.renderPng(e1.id, 2, 1.0); save("edited-p3.png", rr3.png);
+
+// 3. merge and reorder
+const s2 = engine.open(read("second.pdf"), "second.pdf");
+const b2 = await engine.build({ pages: [
+  { src: s.id, index: 0, key: "a" }, { src: s2.id, index: 1, key: "b" }, { src: s.id, index: 2, key: "c" }, { src: s2.id, index: 0, key: "d" },
+] });
+save("merged.pdf", b2.bytes);
+const e2 = engine.open(b2.bytes, "merged.pdf");
+check(e2.pageCount === 4, `merged has ${e2.pageCount} pages`);
+const t2 = engine.text(e2.id).split("\f");
+check(/page 2/.test(t2[1]) && /Second/.test(t2[1]) && /page 1/.test(t2[3]), "merged page order correct");
+
+// 4. rotate a page in a source and export
+engine.rotate(s2.id, 0, 90);
+const b2b = await engine.build({ pages: [{ src: s2.id, index: 0, key: "x" }, { src: s2.id, index: 1, key: "y" }] });
+const e2b = engine.open(b2b.bytes, "rot.pdf");
+check(Math.round(e2b.pages[0].w) === 595, `rotated page exported portrait: ${JSON.stringify(e2b.pages[0])}`);
+
+// 5. password
+const b3 = await engine.build({ pages, security: { userPassword: "geheim123" } });
+save("protected.pdf", b3.bytes);
+const e3 = engine.open(b3.bytes, "protected.pdf");
+check(e3.needsPassword === true, "protected file asks for a password");
+const e3b = engine.unlock(e3.id, "wrong");
+check(e3b.wrongPassword === true, "wrong password refused");
+const e3c = engine.unlock(e3.id, "geheim123");
+check(e3c.pageCount === 3, "right password opens it");
+
+// 6. compression
+const big = engine.open(read("sample.pdf"), "sample.pdf");
+for (const level of ["normal", "medium", "strong"]) {
+  t0 = Date.now();
+  const b = await engine.build({ pages: [0, 1, 2].map((i) => ({ src: big.id, index: i, key: "z" + i })), compress: level });
+  save(`compress-${level}.pdf`, b.bytes);
+  console.log(`  ${level}: ${(b.bytes.length / 1024).toFixed(0)} KB (input ${(read("sample.pdf").length / 1024).toFixed(0)} KB) ${JSON.stringify(b.report)} ${Date.now() - t0} ms`);
+}
+
+// 6b. compression with the same photo twice (as in merged files) and a palette picture: it must work and keep the colours
+{
+  const d = new mupdf.PDFDocument();
+  const W = 700, H = 500;
+  const rgb = new Uint8Array(W * H * 3), idx = new Uint8Array(W * H), pal = new Uint8Array(256 * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = (y * W + x) * 3;
+    rgb[o] = Math.round((x * 255) / W); rgb[o + 1] = Math.round((y * 255) / H); rgb[o + 2] = 128;
+    idx[y * W + x] = Math.round((x * 255) / W);
+  }
+  for (let i = 0; i < 256; i++) { pal[i * 3] = 255 - i; pal[i * 3 + 1] = 0; pal[i * 3 + 2] = i; }
+  const image = (bytes, cs) => {
+    const o = d.newDictionary();
+    o.put("Type", "XObject"); o.put("Subtype", "Image"); o.put("Width", W); o.put("Height", H); o.put("BitsPerComponent", 8); o.put("ColorSpace", cs);
+    return d.addRawStream(bytes, o);
+  };
+  const indexed = d.newArray();
+  indexed.push(d.newName("Indexed")); indexed.push(d.newName("DeviceRGB")); indexed.push(255); indexed.push(d.addRawStream(pal, d.newDictionary()));
+  const imgs = [image(rgb, d.newName("DeviceRGB")), image(rgb, d.newName("DeviceRGB")), image(idx, indexed)];
+  imgs.forEach((im, i) => {
+    const res = d.newDictionary(), xo = d.newDictionary();
+    xo.put("Im", im); res.put("XObject", xo);
+    d.insertPage(-1, d.addPage([0, 0, 595, 842], 0, res, "q 500 0 0 357 47 400 cm /Im Do Q"));
+  });
+  const src = engine.open(new Uint8Array(d.saveToBuffer("").asUint8Array()), "twins.pdf");
+  let res, err = "";
+  try { res = await engine.build({ pages: [0, 1, 2].map((i) => ({ src: src.id, index: i, key: "t" + i })), compress: "medium" }); } catch (e) { err = e.message; }
+  check(res && res.report.changed === 3, `compress: the same photo twice and a palette picture all shrink ${err || JSON.stringify(res?.report)}`);
+  if (res) {
+    const o = new mupdf.PDFDocument(res.bytes);
+    const spaces = [];
+    for (let i = 1; i < o.countObjects(); i++) {
+      const obj = o.newIndirect(i).resolve();
+      if (obj.isDictionary() && obj.get("Subtype").isName() && obj.get("Subtype").asName() === "Image") spaces.push(obj.get("ColorSpace").asName());
+    }
+    check(spaces.length === 3 && !spaces.includes("DeviceGray"), `compress keeps the palette picture in colour: ${spaces.join(", ")}`);
+  }
+}
+
+// 7. images to PDF
+const im = engine.openImage(read("photo.jpg"), "photo.jpg", { size: "a4", margin: 20 });
+check(im.pageCount === 1 && Math.round(im.pages[0].w) === 842, `image page A4 landscape ${JSON.stringify(im.pages[0])}`);
+const b5 = await engine.build({ pages: [{ src: im.id, index: 0, key: "i" }, { src: s.id, index: 0, key: "j" }] });
+save("image-plus-pdf.pdf", b5.bytes);
+
+// 8. forms
+const f = engine.open(read("form.pdf"), "form.pdf");
+check(f.hasForm, "form detected");
+let ws = engine.widgets(f.id, 0);
+console.log("  widgets:", ws.map((w) => `${w.name}:${w.type}=${w.value}${w.options ? "[" + w.options.join("|") + "]" : ""}`).join(", "));
+const idx = (n, t) => ws.findIndex((w) => w.name === n && (!t || w.type === t));
+ws = engine.setWidget(f.id, 0, idx("fullname"), "Elif Şahin");
+ws = engine.setWidget(f.id, 0, idx("agree"), true);
+ws = engine.setWidget(f.id, 0, idx("lang"), "Nederlands");
+const radios = ws.filter((w) => w.name === "gender");
+ws = engine.setWidget(f.id, 0, ws.indexOf(radios[1]), true);
+ws = engine.setWidget(f.id, 0, idx("comments"), "Line one\nLine two");
+const b6 = await engine.build({ pages: [{ src: f.id, index: 0, key: "f" }] });
+save("form-filled.pdf", b6.bytes);
+const b6f = await engine.build({ pages: [{ src: f.id, index: 0, key: "f" }], flatten: { forms: true } });
+save("form-flattened.pdf", b6f.bytes);
+const ef = engine.open(b6.bytes, "filled");
+const wf = engine.widgets(ef.id, 0);
+check(wf.find((w) => w.name === "fullname").value === "Elif Şahin", "form value saved");
+check(engine.open(b6f.bytes, "flat").hasForm === false, "flattened form has no fields left");
+check(engine.text(engine.open(b6f.bytes, "flat2").id).includes("Elif"), "flattened value is page text");
+
+// 9. Word
+t0 = Date.now();
+const docx = buildDocx(engine.docxData(s.id));
+save("sample.docx", docx);
+check(docx[0] === 0x50 && docx[1] === 0x4b, `docx written ${(docx.length / 1024).toFixed(0)} KB in ${Date.now() - t0} ms`);
+
+// 10. OCR text layer
+const sc = engine.open(read("scan.pdf"), "scan.pdf");
+check(engine.text(sc.id).trim() === "", "scan has no text before OCR");
+await engine.addTextLayer(sc.id, 0, [
+  { text: "lighthouse", x0: 160, y0: 600, x1: 400, y1: 650 },
+  { text: "Şahin", x0: 420, y0: 600, x1: 560, y1: 650 },
+], 1654, 2339);
+check(engine.search(sc.id, "lighthouse").length === 1, "OCR layer makes the scan searchable");
+const b7 = await engine.build({ pages: [{ src: sc.id, index: 0, key: "s" }] });
+save("scan-ocr.pdf", b7.bytes);
+
+// 11. other formats
+const pngs = engine.pageImages(s.id, [0], "png", 100);
+save("page1.png", pngs[0]);
+check(pngs[0][1] === 0x50, "page to PNG");
+
+// 12. Excel, PowerPoint and Compare
+{
+  const { pagesToSheets, buildXlsx } = await import("../src/xlsx.js");
+  const { buildPptx } = await import("../src/pptx.js");
+  const { compareWords } = await import("../src/diff.js");
+  const st = engine.open(read("statement.pdf"), "statement.pdf");
+  const sheets = pagesToSheets(engine.words(st.id));
+  const rows = sheets[0].rows;
+  const salary = rows.find((r) => r[1]?.t === "Salary November");
+  check(salary && salary[0].date && salary[3].v === 3250 && salary[4].v === 4450, "statement row: date, amount 3.250,00 and balance as numbers");
+  const xlsx = buildXlsx(sheets);
+  save("statement.xlsx", xlsx);
+  check(xlsx[0] === 0x50 && xlsx[1] === 0x4b, "Excel file is a zip package");
+  const slides = engine.slidesData(st.id, null, 120);
+  check(slides.length === 2 && slides[0].lines.some((l) => l.spans.map((x) => x.text).join("") === "Salary November"), "slides keep each line of text as text");
+  const pptx = buildPptx(slides, { title: "statement" });
+  save("statement.pptx", pptx);
+  check(pptx.length > 2000, "PowerPoint file written");
+  const ph = engine.open(read("photo.pdf"), "photo.pdf");
+  check(engine.slidesData(ph.id, null, 72)[0].lines.length === 0, "a scan without OCR gives no text boxes (its words stay in the picture)");
+  const flat = (id) => engine.words(id).flatMap((pg) => pg.words);
+  const ca = engine.open(read("compare-old.pdf"), "old"), cb = engine.open(read("compare-new.pdf"), "new");
+  const r = compareWords(flat(ca.id), flat(cb.id));
+  check(r.mode === "words" && r.changes.length === 6, `compare finds 6 differences (${r.changes.length})`);
+  check(r.changes.some((c) => c.type === "added" && c.b.text === "The rent is indexed every year in January."), "an added sentence is reported whole");
+  check(r.changes.some((c) => c.type === "removed" && c.a.boxes[0].page === 1), "a removed line is located on page 2");
+  const same = compareWords(flat(ca.id), flat(ca.id));
+  check(same.changes.length === 0, "a document compared with itself has no differences");
+}
+
+// 13. Safe to send: what a PDF hides, personal details, and the clean copy
+{
+  const bytes = read("leaky.pdf");
+  const d = engine.open(bytes, "leaky.pdf");
+  const r = engine.inspect(bytes, [d.id]);
+  check(r.covered.length === 2 && r.covered.some((c) => c.text.includes("4250")) && r.covered.some((c) => c.text.includes("Old price") && c.rewrite), `text under a black box and under a white box with new text on top: ${r.covered.map((c) => c.text).join(" | ")}`);
+  check(r.pictures === 1, "a box over part of a photo: the covered pixels are still there");
+  check(r.meta.Author === "Jan Peeters" && r.xmp, "author and a hidden metadata block");
+  check(r.versions === 1, "one earlier version kept inside the file");
+  check(r.comments === 1 && r.authors[0] === "Jan Peeters", "a comment with the author's name");
+  check(r.attachments.length === 1 && r.attachments[0].name === "notes.txt", "an attached file");
+  check(r.scripts === 1, "a script that runs when the file opens");
+  check(r.photos === 1 && r.gps === 1 && r.cameras[0] === "Apple iPhone 15", `a photo with GPS and camera details (${r.cameras})`);
+  check(r.privateData === 1, "private program data on a page");
+  const kinds = engine.findPersonal(d.id).map((x) => x.kind).sort().join(",");
+  check(kinds === "company,email,iban,national,phone", `personal details found, without order or invoice numbers: ${kinds}`);
+  const clean = { covered: true, metadata: true, comments: "names", attachments: true, scripts: true, privateData: true, photoInfo: true };
+  const out = await engine.build({ pages: [{ src: d.id, index: 0, key: "q0" }], objects: {}, clean });
+  save("leaky-clean.pdf", out.bytes);
+  const after = engine.inspect(out.bytes, []);
+  check(!after.covered.length && !after.pictures && !Object.keys(after.meta).length && !after.xmp && !after.authors.length && !after.attachments.length && !after.scripts && !after.photos && !after.privateData, "the clean copy has none of it left");
+  const c = engine.open(out.bytes, "clean.pdf");
+  const txt = engine.text(c.id);
+  check(!txt.includes("4250") && !txt.includes("Old price") && txt.includes("New price 950 EUR") && txt.includes("Salary:"), "hidden words are gone, the visible ones stay (the typed-over line is written again)");
+  check(after.comments === 1, "the comment stays, without its author");
+  // White-out now removes what it covers
+  const s2 = engine.open(read("sample.pdf"), "sample.pdf");
+  const line = engine.lines(s2.id, 0).find((l) => l.text.startsWith("Line 2:"));
+  const b = Array.isArray(line.bbox) ? line.bbox : [line.bbox.x, line.bbox.y, line.bbox.x + line.bbox.w, line.bbox.y + line.bbox.h];
+  const w = await engine.build({ pages: [{ src: s2.id, index: 0, key: "w0" }], objects: { w0: [{ type: "whiteout", x: b[0] - 1, y: b[1] - 1, w: b[2] - b[0] + 2, h: b[3] - b[1] + 2 }] } });
+  const wd = engine.open(w.bytes, "w.pdf");
+  check(!engine.text(wd.id, [0]).includes("Line 2:") && engine.text(wd.id, [0]).includes("Line 3:"), "white-out removes the text under it, and only that");
+}
+
+console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
+process.exit(failures ? 1 : 0);
