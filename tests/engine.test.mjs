@@ -57,7 +57,7 @@ const p0 = hits.filter((h) => h.page === 0)[0];
 const edits = {
   "k0": [
     { type: "text", x: 72, y: 700, size: 14, font: "sans", color: [0, 0, 0.6], lines: ["Elif Şahin — Școală Țară", "İlk, Işık, ğüöç"] },
-    { type: "text", x: 320, y: 60, size: 28, font: "script-2", color: [0.1, 0.1, 0.4], lines: ["Jan Peeters"] },
+    { type: "text", x: 320, y: 60, size: 28, font: "script-2", color: [0.1, 0.1, 0.4], lines: ["Sam Rivera"] },
     { type: "image", image: "sig1", x: 360, y: 640, w: 180, h: 120 },
     { type: "rect", x: 60, y: 120, w: 200, h: 40, stroke: [1, 0, 0], lineWidth: 2 },
     { type: "ellipse", x: 300, y: 120, w: 120, h: 50, stroke: [0, 0.5, 0], fill: [0.8, 1, 0.8] },
@@ -110,7 +110,7 @@ check(b1.bytes.length > 1000, `build edited.pdf ${(b1.bytes.length / 1024).toFix
 // verify the result with MuPDF itself
 const e1 = engine.open(b1.bytes, "edited.pdf");
 const txt = engine.text(e1.id);
-check(!txt.split("\f")[0].includes("BE71") && txt.split("\f")[1].includes("BE71"), "redacted IBAN is gone from page 1 only");
+check(!txt.split("\f")[0].includes("GB82") && txt.split("\f")[1].includes("GB82"), "redacted IBAN is gone from page 1 only");
 check(txt.includes("Elif Şahin") && txt.includes("Școală Țară") && txt.includes("İlk"), "Turkish and Romanian text is extractable");
 check(txt.includes("Line 4 was edited"), "edited line text present");
 check(!/Line 4: Lorem/.test(txt.split("\f")[0]), "old line 4 text removed");
@@ -282,9 +282,9 @@ check(pngs[0][1] === 0x50, "page to PNG");
   const r = engine.inspect(bytes, [d.id]);
   check(r.covered.length === 2 && r.covered.some((c) => c.text.includes("4250")) && r.covered.some((c) => c.text.includes("Old price") && c.rewrite), `text under a black box and under a white box with new text on top: ${r.covered.map((c) => c.text).join(" | ")}`);
   check(r.pictures === 1, "a box over part of a photo: the covered pixels are still there");
-  check(r.meta.Author === "Jan Peeters" && r.xmp, "author and a hidden metadata block");
+  check(r.meta.Author === "Sam Rivera" && r.xmp, "author and a hidden metadata block");
   check(r.versions === 1, "one earlier version kept inside the file");
-  check(r.comments === 1 && r.authors[0] === "Jan Peeters", "a comment with the author's name");
+  check(r.comments === 1 && r.authors[0] === "Sam Rivera", "a comment with the author's name");
   check(r.attachments.length === 1 && r.attachments[0].name === "notes.txt", "an attached file");
   check(r.scripts === 1, "a script that runs when the file opens");
   check(r.photos === 1 && r.gps === 1 && r.cameras[0] === "Apple iPhone 15", `a photo with GPS and camera details (${r.cameras})`);

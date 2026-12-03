@@ -70,7 +70,7 @@ with sync_playwright() as pw:
     a, b = (cards + ["", ""])[:2]
     check("The signed part has not changed" in a and "More was saved after this signature" in a, "signature 1: intact, with more saved after it")
     check("The signature matches the signer's certificate." in a, "signature 1 (RSA, PAdES) matches its certificate")
-    check(all(x in a for x in ("Anna Test", "Anchor Test Org", "BE-123", "Approved", "Leuven", "Anchor Test CA")), "signature 1 shows the signer, organisation, number, reason, place and issuer")
+    check(all(x in a for x in ("Anna Test", "Anchor Test Org", "ID-123", "Approved", "Lakeside", "Anchor Test CA")), "signature 1 shows the signer, organisation, number, reason, place and issuer")
     check("The file has not changed since this signature." in b and "The signature matches the signer's certificate." in b, "signature 2 (EC key, Adobe format) covers the whole file and matches")
     check("Bert Test" in b and "Second Test Org" in b, "signature 2 shows its own signer")
     with page.expect_download() as dl:

@@ -124,7 +124,7 @@ with sync_playwright() as p:
         page.mouse.click(box[0] + 420 * scale, box[1] + 700 * scale)
         wait_until(lambda: page.is_visible(".esign-preview"), msg="preview box")
         page.fill("#eidReason", "I agree with this document")
-        page.fill("#eidLocation", "Leuven")
+        page.fill("#eidLocation", "Lakeside")
         with page.expect_download(timeout=60000) as dl:
             page.click("#eidSign")
         path = os.path.join(OUT, ("signed-ec.pdf" if "EC" in label else "signed-rsa.pdf"))
@@ -148,7 +148,7 @@ with sync_playwright() as p:
                 types = [a["type"].native for a in attrs]
                 check("signing_certificate_v2" in types and "message_digest" in types and "signing_time" not in types, f"{label}: PAdES attributes {types}")
                 check(s.sig_object["/SubFilter"] == "/ETSI.CAdES.detached", f"{label}: PAdES SubFilter {s.sig_object['/SubFilter']}")
-                check(s.sig_object.get("/Reason") == "I agree with this document" and s.sig_object.get("/Location") == "Leuven", f"{label}: reason and place stored")
+                check(s.sig_object.get("/Reason") == "I agree with this document" and s.sig_object.get("/Location") == "Lakeside", f"{label}: reason and place stored")
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(1) as ex:
             ex.submit(validate).result()

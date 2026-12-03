@@ -12,8 +12,8 @@ out = os.path.join(here, "fixtures", "leaky.pdf")
 def company(prefix8):
     return f"{prefix8}{97 - int(prefix8) % 97:02d}"
 
-vat = company("04031707")
-vat_txt = f"BE {vat[:4]}.{vat[4:7]}.{vat[7:]}"
+vat = company("01234567")
+vat_txt = f"{vat[:4]}.{vat[4:7]}.{vat[7:]}"
 
 # a photo with camera and GPS details in its Exif block
 img = Image.new("RGB", (400, 200), (180, 200, 220))
@@ -34,11 +34,11 @@ photo = pikepdf.Stream(pdf, jpeg)
 photo.Type = Name.XObject; photo.Subtype = Name.Image; photo.Width = 400; photo.Height = 200
 photo.ColorSpace = Name.DeviceRGB; photo.BitsPerComponent = 8; photo.Filter = Name.DCTDecode
 content = f"""
-BT /F1 12 Tf 72 760 Td (Contract for Jan Peeters) Tj ET
-BT /F1 12 Tf 72 740 Td (IBAN BE71 0961 2345 6769) Tj ET
+BT /F1 12 Tf 72 760 Td (Contract for Sam Rivera) Tj ET
+BT /F1 12 Tf 72 740 Td (IBAN GB82 WEST 1234 5698 7654 32) Tj ET
 BT /F1 12 Tf 72 720 Td (National number 85.07.30-033.28) Tj ET
-BT /F1 12 Tf 72 700 Td (Mail jan.peeters@example.com or call +32 471 23 45 67) Tj ET
-BT /F1 12 Tf 72 680 Td (Company {vat_txt}) Tj ET
+BT /F1 12 Tf 72 700 Td (Mail sam.rivera@example.com or call +44 20 7946 0958) Tj ET
+BT /F1 12 Tf 72 680 Td (Company number {vat_txt}) Tj ET
 BT /F1 12 Tf 72 640 Td (Salary: 4250 EUR per month) Tj ET
 0 g 112 636 150 15 re f
 BT /F1 12 Tf 72 610 Td (Old price 900 EUR) Tj ET
@@ -54,14 +54,14 @@ page = pikepdf.Page(Dictionary(Type=Name.Page, MediaBox=Array([0, 0, 595, 842]),
 pdf.pages.append(page)
 p = pdf.pages[0].obj
 p.PieceInfo = Dictionary(Illustrator=Dictionary(LastModified=String("D:20240101"), Private=pikepdf.Stream(pdf, b"%AI private editing data")))
-note = pdf.make_indirect(Dictionary(Type=Name.Annot, Subtype=Name.Text, Rect=Array([400, 740, 420, 760]), Contents=String("Check the salary"), T=String("Jan Peeters"), Name=Name.Comment))
+note = pdf.make_indirect(Dictionary(Type=Name.Annot, Subtype=Name.Text, Rect=Array([400, 740, 420, 760]), Contents=String("Check the salary"), T=String("Sam Rivera"), Name=Name.Comment))
 p.Annots = Array([note])
 pdf.Root.OpenAction = Dictionary(S=Name.JavaScript, JS=String("app.alert('Hello');"))
 pdf.attachments["notes.txt"] = pikepdf.AttachedFileSpec(pdf, b"Private notes: do not share.", mime_type="text/plain")
 with pdf.open_metadata(set_pikepdf_as_editor=False) as meta:
-    meta["dc:creator"] = ["Jan Peeters"]
+    meta["dc:creator"] = ["Sam Rivera"]
     meta["xmp:CreatorTool"] = "Microsoft Word"
-pdf.docinfo[Name.Author] = "Jan Peeters"
+pdf.docinfo[Name.Author] = "Sam Rivera"
 pdf.docinfo[Name.Creator] = "Microsoft Word"
 pdf.docinfo[Name.Title] = "Salary contract"
 buf = io.BytesIO()
@@ -73,7 +73,7 @@ startxref = int(re.findall(rb"startxref\s+(\d+)", data)[-1])
 size = int(re.findall(rb"trailer\s*<<.*?/Size (\d+)", data, re.S)[-1])
 root = re.findall(rb"trailer\s*<<.*?/Root (\d+ \d+ R)", data, re.S)[-1]
 info_num = size
-obj = f"{info_num} 0 obj\n<< /Title (Salary contract, final) /Author (Jan Peeters) /Creator (Microsoft Word) >>\nendobj\n".encode()
+obj = f"{info_num} 0 obj\n<< /Title (Salary contract, final) /Author (Sam Rivera) /Creator (Microsoft Word) >>\nendobj\n".encode()
 off = len(data) + 1
 xref_off = off + len(obj)
 xref = f"xref\n0 1\n0000000000 65535 f \n{info_num} 1\n{off:010d} 00000 n \n".encode()

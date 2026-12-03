@@ -224,7 +224,7 @@ with sync_playwright() as p:
     path = download(page, lambda: page.click("dialog[open] footer button.primary"), "photo-edited.pdf")
     pdoc = pdfium.PdfDocument(path)
     t = pdoc[0].get_textpage().get_text_range()
-    check("Elif Sahin" in t and "Jan Peeters" not in t, "the downloaded photo page has the new line instead of the old one")
+    check("Elif Sahin" in t and "Sam Rivera" not in t, "the downloaded photo page has the new line instead of the old one")
     bmp = pdoc[0].render(scale=150 / 72).to_pil().convert("RGB")
     # right part of the old line (the new text is shorter): only paper there now, no dark ink
     box = bmp.crop((int(325 * 150 / 72), int(196 * 150 / 72), int(400 * 150 / 72), int(207 * 150 / 72)))
@@ -292,7 +292,7 @@ with sync_playwright() as p:
     page.wait_for_selector(".safe h3", timeout=60000)
     panel = page.inner_text("#sidepanel")
     check("Hidden under boxes" in panel and "4250 EUR per month" in panel and "Old price 900 EUR" in panel, "Safe to send finds text hidden under boxes")
-    check("Jan Peeters" in panel and "GPS location" in panel and "notes.txt" in panel and "1 script" in panel and "earlier version" in panel, "it finds the author, a photo's GPS, the attachment, the script and an earlier version")
+    check("Sam Rivera" in panel and "GPS location" in panel and "notes.txt" in panel and "1 script" in panel and "earlier version" in panel, "it finds the author, a photo's GPS, the attachment, the script and an earlier version")
     check("Bank account numbers (IBAN) (1)" in panel and "National ID numbers (1)" in panel and "Phone numbers (1)" in panel, "it lists personal details on the pages")
     page.click("#sidepanel details.safe-more summary")
     more = page.inner_text("#sidepanel details.safe-more")
@@ -305,7 +305,7 @@ with sync_playwright() as p:
     check(True, "the panel checks the clean copy again: nothing hidden left")
     r = PdfReader(path)
     t = "".join(pg.extract_text() or "" for pg in r.pages)
-    check("0961" not in t and "85.07.30" not in t and "4250" not in t and "Old price" not in t and "New price 950 EUR" in t, "the clean copy lost the hidden and blacked-out words, and kept the visible text")
+    check("5698" not in t and "85.07.30" not in t and "4250" not in t and "Old price" not in t and "New price 950 EUR" in t, "the clean copy lost the hidden and blacked-out words, and kept the visible text")
     meta = r.metadata or {}
     check("/Author" not in meta and "/OpenAction" not in r.trailer["/Root"] and not r.attachments, "no author, no script and no attachment in the clean copy")
     page.close()

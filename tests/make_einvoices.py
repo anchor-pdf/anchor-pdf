@@ -36,10 +36,10 @@ def party(endpoint, name, street, zip_, city, country, vat, legal, contact):
             f'<cac:PartyLegalEntity><cbc:RegistrationName>{legal}</cbc:RegistrationName></cac:PartyLegalEntity>{contact}</cac:Party>')
 
 
-SUPPLIER = party("0123456749", "Atelier Lumière", "Bondgenotenlaan 1", "3000", "Leuven", "BE", "BE0123456749", "Atelier Lumière BV",
+SUPPLIER = party("0123456749", "Atelier Lumière", "Market Street 12", "3000", "Lakeside", "BE", "BE0123456749", "Atelier Lumière BV",
                  "<cac:Contact><cbc:Name>Ionuț Popescu</cbc:Name><cbc:Telephone>+32 2 555 01 23</cbc:Telephone>"
                  "<cbc:ElectronicMail>billing@atelier-lumiere.example</cbc:ElectronicMail></cac:Contact>")
-CUSTOMER = party("0987654394", "Studio Meuse", "Place d'Armes 1", "5000", "Namur", "BE", "BE0987654394", "Studio Meuse SRL",
+CUSTOMER = party("0987654394", "Studio Meuse", "Hill Road 5", "5000", "Hillview", "BE", "BE0987654394", "Studio Meuse SRL",
                  "<cac:Contact><cbc:Name>Elif Şahin</cbc:Name></cac:Contact>")
 
 

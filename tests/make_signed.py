@@ -38,7 +38,7 @@ def make(out_dir=None):
         return signers.SimpleSigner.load(kp, cp, prefer_pss=pss), cert
 
     def sign(data, who, field, subfilter=fields.SigSeedSubFilter.PADES, reason="Approved"):
-        meta = signers.PdfSignatureMetadata(field_name=field, reason=reason, location="Leuven", subfilter=subfilter)
+        meta = signers.PdfSignatureMetadata(field_name=field, reason=reason, location="Lakeside", subfilter=subfilter)
         return signers.sign_pdf(IncrementalPdfFileWriter(io.BytesIO(data)), meta, signer=who).getvalue()
 
     def contents_span(data, nth=0):
@@ -46,7 +46,7 @@ def make(out_dir=None):
         m = list(re.finditer(rb"/Contents\s*<([0-9A-Fa-f]+)>", data))[nth]
         return m.start(1), m.end(1)
 
-    anna, anna_cert = signer(rsa.generate_private_key(public_exponent=65537, key_size=2048), "Anna Test", "Anchor Test Org", "BE-123")
+    anna, anna_cert = signer(rsa.generate_private_key(public_exponent=65537, key_size=2048), "Anna Test", "Anchor Test Org", "ID-123")
     bert, _ = signer(ec.generate_private_key(ec.SECP256R1()), "Bert Test", "Second Test Org", "BE-456")
     cleo, _ = signer(rsa.generate_private_key(public_exponent=65537, key_size=3072), "Cleo Test", "PSS Test Org", "BE-789", pss=True)
     plain = open(os.path.join(FIX, "sample.pdf"), "rb").read()
