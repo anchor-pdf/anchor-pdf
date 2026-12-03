@@ -40,7 +40,7 @@ export function initViewer() {
     else if (what === "zoom") applyZoom();
     else if (what === "invalidate") invalidate(detail);
     else if (what === "tool") {
-      closePopover(); finishEdit(); clearHover();
+      closePopover(); finishEdit(); clearHover(); finishPolygon();
       if (state.tool === "edittext") checkEditable();
     }
   });
@@ -326,6 +326,19 @@ export function scrollToPage(i, behavior = "auto") {
   emit("current");
 }
 
+// A spot on a page (y in page points from the top; null: the top of the page), for bookmarks.
+export function scrollToPoint(i, y) {
+  const p = state.pages[clamp(i, 0, state.pages.length - 1)];
+  const v = p && views.get(p.key);
+  if (!v) return;
+  if (!Number.isFinite(y) || y <= 0) return scrollToPage(i);
+  state.currentPage = state.pages.indexOf(p);
+  markCurrent();
+  if (state.singlePage) { want(v); viewerEl.scrollTo({ top: Math.max(0, y * state.zoom - 12) }); }
+  else viewerEl.scrollTo({ top: v.el.offsetTop + y * state.zoom - 12 });
+  emit("current");
+}
+
 // The page under a point of the screen, and the point in page points: { key, page, x, y, el } or null.
 export function pageAt(clientX, clientY) {
   for (const v of views.values()) {
@@ -445,6 +458,21 @@ function renderObject(v, o) {
     case "whiteout":
       add(h("div", { class: "obj obj-box obj-whiteout", style: { left: px(o.x), top: px(o.y), width: px(o.w), height: px(o.h) } }));
       break;
+    case "link": {
+      // on screen only: a dashed frame, so the link can be found and changed; the saved file shows no frame
+      const target = o.uri ? o.uri.replace(/^mailto:/, "") : o.to ? t("Page {n}", { n: state.pages.findIndex((p) => p.key === o.to) + 1 }) : t("No target yet");
+      add(h("div", { class: "obj obj-link" + (o.uri || o.to ? "" : " empty"), title: t("Link: {target}", { target }), style: { left: px(o.x), top: px(o.y), width: px(o.w), height: px(o.h) } }));
+      break;
+    }
+    case "polygon": {
+      const { mk } = pageSvg(v, o);
+      const pts = [];
+      for (let i = 0; i + 1 < o.points.length; i += 2) pts.push(`${o.points[i]},${o.points[i + 1]}`);
+      const n = mk("polygon", { points: pts.join(" "), stroke: o.stroke || "none", "stroke-width": o.lineWidth, fill: o.fill || "none", "stroke-linejoin": "round" });
+      if (o.fill) n.style.pointerEvents = "visiblePainted";
+      mk("polygon", { points: pts.join(" "), stroke: "transparent", "stroke-width": Math.max(10, o.lineWidth + 8), fill: "none" });
+      break;
+    }
     case "redact": {
       const boxes = o.quads ? o.quads.map(quadBox) : [[o.x, o.y, o.x + o.w, o.y + o.h]];
       const sel = state.selection?.key === v.key && state.selection.id === o.id;
@@ -672,8 +700,13 @@ function objectBox(v, o) {
     }
     case "image":
       return rotatedBox(o.x, o.y, o.w, o.h, o.angle);
-    case "rect": case "ellipse": case "whiteout": case "textbox": case "cloud": case "field":
+    case "rect": case "ellipse": case "whiteout": case "textbox": case "cloud": case "field": case "link":
       return [o.x, o.y, o.x + o.w, o.y + o.h];
+    case "polygon": {
+      const xs = o.points.filter((n, i) => i % 2 === 0), ys = o.points.filter((n, i) => i % 2 === 1);
+      const pad = o.lineWidth / 2 + 2;
+      return [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad];
+    }
     case "caret": {
       const b = caretBox(o.x, o.top, o.bottom);
       return [b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1];
@@ -720,7 +753,7 @@ function drawSelection(v) {
   if (!o) return;
   const b = objectBox(v, o);
   const box = h("div", { class: "selbox", style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]) } });
-  const resizable = ["image", "rect", "ellipse", "whiteout", "textbox", "cloud", "field"].includes(o.type) || (o.type === "redact" && !o.quads);
+  const resizable = ["image", "rect", "ellipse", "whiteout", "textbox", "cloud", "field", "link"].includes(o.type) || (o.type === "redact" && !o.quads);
   if (resizable && !o.angle) for (const c of ["nw", "ne", "sw", "se"]) box.append(h("div", { class: "hd " + c, "data-handle": c }));
   v.sel.append(box);
   if (o.type === "textbox" && o.callout) {
@@ -780,6 +813,10 @@ function onPointerDown(e) {
   if (e.button !== 0) return;
   const v = viewFromEvent(e);
   if (!v) return;
+  // a click on the page takes the keyboard away from a box outside it (such as the bookmark search), so shortcuts
+  // work again; the tools below prevent the browser's own focus change
+  const ae = document.activeElement;
+  if (ae && ae !== viewerEl && !viewerEl.contains(ae) && ae.matches?.("input, textarea, select, [contenteditable]")) viewerEl.focus({ preventScroll: true });
   if (e.target.closest(".field")) return; // form fields handle themselves
   if (e.target.closest(".pg-link") && (state.tool === "select" || state.tool === "hand") && !state.placing) return; // links handle themselves
   if (editing && e.target === editing.textarea) return;
@@ -799,7 +836,7 @@ function onPointerDown(e) {
   const hitId = e.target.closest("[data-id]")?.dataset.id;
   const hitObj = hitId ? findObject(v.key, hitId) : null;
   // The Comment tool picks up comments it lands on; Insert text opens the insertion it lands on.
-  const commentHit = hitObj && ((state.tool === "note" && ["note", "textbox", "caret"].includes(hitObj.type)) || (state.tool === "highlight" && hitObj.type === "caret") || (state.tool === "fields" && hitObj.type === "field"));
+  const commentHit = hitObj && ((state.tool === "note" && ["note", "textbox", "caret"].includes(hitObj.type)) || (state.tool === "highlight" && hitObj.type === "caret") || (state.tool === "fields" && hitObj.type === "field") || (state.tool === "link" && hitObj.type === "link"));
   if (hitId && (OBJECT_TOOLS.has(state.tool) || commentHit)) {
     e.preventDefault();
     const o = hitObj;
@@ -830,7 +867,9 @@ function onPointerDown(e) {
     case "text": e.preventDefault(); return addText(v, pt);
     case "edittext": e.preventDefault(); return editLine(v, pt);
     case "draw": e.preventDefault(); return drawInk(v, e, pt);
-    case "shapes": e.preventDefault(); return drawShape(v, e, pt, state.style.shape.kind);
+    case "shapes": e.preventDefault(); return state.style.shape.kind === "polygon" ? polygonClick(v, pt) : drawShape(v, e, pt, state.style.shape.kind);
+    case "link": e.preventDefault(); return drawShape(v, e, pt, "link");
+    case "snapshot": e.preventDefault(); return drawShape(v, e, pt, "snapshot");
     case "whiteout": e.preventDefault(); return drawShape(v, e, pt, "whiteout");
     case "redact": e.preventDefault(); return drawShape(v, e, pt, "redact");
     case "note": {
@@ -849,6 +888,7 @@ function onPointerDown(e) {
 }
 
 function onDoubleClick(e) {
+  if (poly) { finishPolygon(); return; }
   const v = viewFromEvent(e);
   const id = e.target.closest("[data-id]")?.dataset.id;
   if (!v || !id) return;
@@ -892,6 +932,7 @@ export function moveObject(o, dx, dy) {
   switch (o.type) {
     case "line": o.x1 += dx; o.y1 += dy; o.x2 += dx; o.y2 += dy; break;
     case "ink": o.paths = o.paths.map((p) => p.map((n, i) => n + (i % 2 ? dy : dx))); break;
+    case "polygon": o.points = o.points.map((n, i) => n + (i % 2 ? dy : dx)); break;
     case "highlight": o.quads = o.quads.map((q) => q.map((n, i) => n + (i % 2 ? dy : dx))); break;
     case "redact":
       if (o.quads) o.quads = o.quads.map((q) => q.map((n, i) => n + (i % 2 ? dy : dx)));
@@ -1291,6 +1332,8 @@ function drawShape(v, e, start, kind) {
     svg?.remove();
     if (!moved) {
       if (kind === "redact" || kind === "whiteout") toast(kind === "redact" ? t("Drag over the area you want to remove.") : t("Drag over the area you want to cover."));
+      if (kind === "link") toast(t("Drag a box over the words or picture that should be the link."));
+      if (kind === "snapshot") toast(t("Drag over the part of the page you want as a picture."));
       return;
     }
     if (ln) {
@@ -1300,6 +1343,14 @@ function drawShape(v, e, start, kind) {
     }
     const [x, y, w, ht] = rect(pt);
     if (w < 3 || ht < 3) return;
+    if (kind === "snapshot") return emit("snapshot", { key: v.key, rect: [x, y, w, ht] });
+    if (kind === "link") {
+      const o = { id: newId(), type: "link", x, y, w, h: ht, uri: "", to: null, toY: null };
+      editObjects(v.key, t("Add link"), (l) => l.push(o));
+      select(v.key, o.id);
+      emit("link-added", { key: v.key, id: o.id });
+      return;
+    }
     const o = { id: newId(), x, y, w, h: ht };
     if (kind === "whiteout") Object.assign(o, { type: "whiteout" });
     else if (kind === "redact") Object.assign(o, { type: "redact" });
@@ -1309,6 +1360,74 @@ function drawShape(v, e, start, kind) {
     if (kind !== "redact") select(v.key, o.id);
   });
 }
+
+/* ---------- polygons ---------- */
+
+let poly = null; // { v, points: [x, y, ...], svg, shape, rubber }
+
+function polygonClick(v, pt) {
+  if (poly && poly.v !== v) finishPolygon();
+  if (!poly) {
+    const s = state.style.shape;
+    const svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${v.page.w} ${v.page.h}`);
+    svg.setAttribute("width", v.page.w);
+    svg.setAttribute("height", v.page.h);
+    svg.style.cssText = "position:absolute;left:0;top:0;overflow:visible;pointer-events:none";
+    const shape = document.createElementNS(SVGNS, "polyline");
+    shape.setAttribute("fill", s.fill || "none");
+    shape.setAttribute("stroke", s.color);
+    shape.setAttribute("stroke-width", s.width);
+    shape.setAttribute("stroke-linejoin", "round");
+    const rubber = document.createElementNS(SVGNS, "line");
+    rubber.setAttribute("stroke", s.color);
+    rubber.setAttribute("stroke-width", Math.max(1, s.width / 2));
+    rubber.setAttribute("stroke-dasharray", "4 3");
+    svg.append(shape, rubber);
+    v.extras.append(svg);
+    poly = { v, points: [], svg, shape, rubber };
+    window.addEventListener("pointermove", polyMove);
+    toast(t("Click each corner. Double-click, press Enter or click the first corner to finish; Esc stops."));
+  }
+  const p = poly.points;
+  // a click on the first corner closes the shape
+  if (p.length >= 6 && Math.hypot(pt[0] - p[0], pt[1] - p[1]) * state.zoom < 9) return finishPolygon();
+  if (p.length >= 2 && Math.hypot(pt[0] - p[p.length - 2], pt[1] - p[p.length - 1]) * state.zoom < 3) return; // the second click of a double-click
+  p.push(pt[0], pt[1]);
+  drawPoly(pt);
+}
+
+function polyMove(e) {
+  if (!poly) return;
+  const r = poly.v.layer.getBoundingClientRect();
+  drawPoly([(e.clientX - r.left) / state.zoom, (e.clientY - r.top) / state.zoom]);
+}
+
+function drawPoly(cur) {
+  const p = poly.points;
+  const pts = [];
+  for (let i = 0; i + 1 < p.length; i += 2) pts.push(`${p[i]},${p[i + 1]}`);
+  poly.shape.setAttribute("points", pts.join(" "));
+  if (p.length >= 2 && cur) {
+    poly.rubber.setAttribute("x1", p[p.length - 2]); poly.rubber.setAttribute("y1", p[p.length - 1]);
+    poly.rubber.setAttribute("x2", cur[0]); poly.rubber.setAttribute("y2", cur[1]);
+  }
+}
+
+export function finishPolygon(cancel = false) {
+  if (!poly) return false;
+  const { v, points, svg } = poly;
+  poly = null;
+  svg.remove();
+  window.removeEventListener("pointermove", polyMove);
+  if (cancel || points.length < 6) return true;
+  const s = state.style.shape;
+  const o = { id: newId(), type: "polygon", points: points.slice(), stroke: s.color, fill: s.fill || null, lineWidth: s.width };
+  editObjects(v.key, t("Add shape"), (l) => l.push(o));
+  select(v.key, o.id);
+  return true;
+}
+export const drawingPolygon = () => Boolean(poly);
 
 /* ---------- notes ---------- */
 
@@ -1648,6 +1767,10 @@ async function setField(v, i, value) {
 
 function onKey(e) {
   if (e.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+  if (poly) {
+    if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); finishPolygon(e.key === "Escape"); return; }
+    if (e.key === "Backspace") { e.preventDefault(); poly.points.splice(-2, 2); drawPoly(null); return; }
+  }
   if (e.key === "Escape") {
     if (state.placing) return cancelPlacing();
     closePopover();

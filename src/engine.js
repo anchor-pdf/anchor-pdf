@@ -285,10 +285,187 @@ export function createEngine(mupdf, host) {
     const walk = (list, depth) => (list || []).map((it) => {
       if (++count > 5000) return null;
       let page = typeof it.page === "number" ? it.page : -1;
-      if (page < 0 && it.uri) { try { page = doc.resolveLink(it.uri); } catch { page = -1; } }
-      return { title: String(it.title || "").replace(/\s+/g, " ").trim() || "(untitled)", page, open: Boolean(it.open), children: depth < 16 ? walk(it.down, depth + 1) : [] };
+      let y = null;
+      if (it.uri && !/^\w[\w+.-]*:/.test(it.uri)) {
+        try {
+          const d = doc.resolveLinkDestination(it.uri);
+          if (page < 0) page = d.page;
+          if (["XYZ", "FitH", "FitBH", "FitR"].includes(d.type) && Number.isFinite(d.y)) y = d.y;
+        } catch { if (page < 0) { try { page = doc.resolveLink(it.uri); } catch { page = -1; } } }
+      }
+      return { title: String(it.title || "").replace(/\s+/g, " ").trim() || "(untitled)", page, y, open: Boolean(it.open), children: depth < 16 ? walk(it.down, depth + 1) : [] };
     }).filter(Boolean);
     return walk(items, 0);
+  }
+
+  // Writes the bookmarks: [{ title, page (0-based), y (page space, from the top; optional), open, children }].
+  // They replace the file's own.
+  function writeOutline(doc, items) {
+    doc.getTrailer().get("Root").delete("Outlines");
+    if (!items || !items.length) return;
+    const n = doc.countPages();
+    const it = doc.outlineIterator();
+    const uri = (x) => doc.formatLinkURI(Number.isFinite(x.y)
+      ? { type: "XYZ", chapter: 0, page: x.page, x: 0, y: Math.max(0, x.y), width: 0, height: 0, zoom: NaN }
+      : { type: "Fit", chapter: 0, page: x.page, x: 0, y: 0, width: 0, height: 0, zoom: 0 });
+    let count = 0;
+    const write = (list, depth) => {
+      for (const x of list) {
+        if (++count > 5000) return;
+        if (!(x.page >= 0 && x.page < n)) continue;
+        const item = { title: String(x.title || "").replace(/\s+/g, " ").trim().slice(0, 500) || "(untitled)", uri: uri(x), open: Boolean(x.open) };
+        it.insert(item);
+        if (x.children?.length && depth < 16) {
+          it.prev(); it.down(); write(x.children, depth + 1); it.up();
+          it.update(item); // open or closed counts only once it has children
+          it.next();
+        }
+      }
+    };
+    write(items, 0);
+  }
+
+  // Points each bookmark at its page's new place; one whose page is gone hands its children up.
+  function mapOutline(list, placeOf) {
+    const out = [];
+    for (const it of list || []) {
+      const kids = mapOutline(it.children, placeOf);
+      const page = it.page >= 0 ? placeOf(it.page) : -1;
+      if (page >= 0) out.push({ title: it.title, page, y: it.y, open: it.open, children: kids });
+      else out.push(...kids);
+    }
+    return out;
+  }
+
+  // The files' own bookmarks for a new file made of their pages (merged, reordered, some left out).
+  function derivedOutline(pages) {
+    const first = new Map();
+    pages.forEach((p, i) => { const k = `${p.src}:${p.index}`; if (!first.has(k)) first.set(k, i); });
+    const out = [];
+    const seen = new Set();
+    for (const p of pages) {
+      if (seen.has(p.src)) continue;
+      seen.add(p.src);
+      let tree = [];
+      try { tree = outline(p.src); } catch { tree = []; }
+      out.push(...mapOutline(tree, (n) => first.get(`${p.src}:${n}`) ?? -1));
+    }
+    return out;
+  }
+
+  // Lines that look like headings, for bookmarks made from them: clearly bigger than the body text, or bold on a
+  // line of their own. Lines that come back on many pages (running headers) are left out. Levels 1 to 3, largest
+  // first. Returns [{ page, y, title, level }] in reading order.
+  function headings(id, indexes) {
+    const { doc } = entry(id);
+    const list = indexes || [...Array(doc.countPages()).keys()];
+    const lines = [];
+    const sizes = new Map(); // size (0.5 pt steps) -> number of letters
+    for (const i of list) {
+      const page = doc.loadPage(i);
+      const b = page.getBounds();
+      const st = page.toStructuredText("preserve-whitespace");
+      let block = [], cur = null;
+      st.walk({
+        beginTextBlock() { block = []; },
+        beginLine(bbox) { cur = { page: i, y: bbox[1] - b[1], text: "", letters: 0, bold: 0, sz: new Map() }; },
+        onChar(c, origin, f, size) {
+          if (!cur) return;
+          cur.text += c;
+          if (!c.trim()) return;
+          const k = Math.round(size * 2) / 2;
+          cur.letters++;
+          cur.sz.set(k, (cur.sz.get(k) || 0) + 1);
+          sizes.set(k, (sizes.get(k) || 0) + 1);
+          if (f.isBold() || /bold|black|heavy|semibold|demi/i.test(f.getName())) cur.bold++;
+        },
+        endLine() { if (cur && cur.text.trim()) block.push(cur); cur = null; },
+        endTextBlock() { block.forEach((l) => { l.alone = block.length === 1; l.block = block; lines.push(l); }); block = []; },
+      });
+    }
+    if (!lines.length) return [];
+    // the body size: the size most letters have
+    let body = 0, most = -1;
+    for (const [k, n] of sizes) if (n > most) { most = n; body = k; }
+    const sizeOf = (l) => { let best = 0, m = -1; for (const [k, n] of l.sz) if (n > m) { m = n; best = k; } return best; };
+    const cands = [];
+    for (const l of lines) {
+      const text = l.text.replace(/\s+/g, " ").trim();
+      if (!/\p{L}/u.test(text) || text.length > 160) continue;
+      const size = sizeOf(l);
+      const big = size >= body * 1.2 && size - body >= 1.5;
+      const boldAlone = !big && l.alone && l.bold >= l.letters * 0.9 && text.length <= 80 && size >= body * 0.95 && !/[,;]$/.test(text);
+      if (big || boldAlone) cands.push({ page: l.page, y: l.y, title: text, size, big, block: l.block });
+    }
+    // a heading over two lines of one block is one heading
+    const merged = [];
+    for (const c of cands) {
+      const prev = merged[merged.length - 1];
+      if (prev && prev.block === c.block && prev.page === c.page && Math.abs(prev.size - c.size) < 0.6 && prev.big === c.big) { prev.title += " " + c.title; continue; }
+      merged.push({ ...c });
+    }
+    // running headers: the very same words on several pages (Chapter 1, Chapter 2… are not the same words)
+    const pagesWith = new Map();
+    for (const c of merged) {
+      const k = c.title.toLowerCase();
+      if (!pagesWith.has(k)) pagesWith.set(k, new Set());
+      pagesWith.get(k).add(c.page);
+    }
+    const repeated = (c) => { const n = pagesWith.get(c.title.toLowerCase()).size; return n >= 3 && n >= list.length * 0.3; };
+    let keep = merged.filter((c) => !repeated(c));
+    // bold lines are only trusted when they are not everywhere (a table of bold labels is no list of headings)
+    const boldOnes = keep.filter((c) => !c.big).length;
+    if (boldOnes > list.length * 3) keep = keep.filter((c) => c.big);
+    const bigSizes = [...new Set(keep.filter((c) => c.big).map((c) => c.size))].sort((a, b) => b - a);
+    const tiers = [];
+    for (const z of bigSizes) if (!tiers.length || tiers[tiers.length - 1] - z > 0.6) tiers.push(z);
+    const levelOf = (c) => {
+      if (!c.big) return Math.min(3, tiers.length + 1);
+      let t = 0;
+      while (t + 1 < tiers.length && c.size <= tiers[t + 1] + 0.6) t++;
+      return Math.min(3, t + 1);
+    };
+    return keep.slice(0, 2000).map((c) => ({ page: c.page, y: Math.max(0, c.y - 4), title: c.title, level: levelOf(c) }));
+  }
+
+  // Web and e-mail addresses written in the text that are no link yet, with their boxes (page space).
+  const ADDRESS = /\b(?:https?:\/\/|www\.)[^\s<>"'`{}|\\^]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/gi;
+  function webLinks(id, indexes) {
+    const { doc } = entry(id);
+    const list = indexes || [...Array(doc.countPages()).keys()];
+    return list.map((i) => {
+      const page = doc.loadPage(i);
+      const b = page.getBounds();
+      const have = page.getLinks().map((l) => l.getBounds());
+      const st = page.toStructuredText("preserve-whitespace");
+      const found = [];
+      let text = "", boxes = [];
+      const scan = () => {
+        for (const m of text.matchAll(ADDRESS)) {
+          let a = m[0];
+          // a full stop or bracket after an address belongs to the sentence
+          while (/[.,;:!?)\]}'"»”’]$/.test(a) && !(a.endsWith(")") && a.includes("("))) a = a.slice(0, -1);
+          if (a.length < 6) continue;
+          const bx = boxes.slice(m.index, m.index + a.length).filter(Boolean);
+          if (!bx.length) continue;
+          const r = [Math.min(...bx.map((q) => q[0])), Math.min(...bx.map((q) => q[1])), Math.max(...bx.map((q) => q[2])), Math.max(...bx.map((q) => q[3]))];
+          if (have.some((l) => l[0] < r[2] - 1 && l[2] > r[0] + 1 && l[1] < r[3] - 1 && l[3] > r[1] + 1)) continue;
+          const uri = /^https?:\/\//i.test(a) ? a : /^www\./i.test(a) ? "https://" + a : "mailto:" + a;
+          found.push({ x: r[0] - b[0], y: r[1] - b[1], w: r[2] - r[0], h: r[3] - r[1], uri, text: a });
+          if (found.length >= 300) return;
+        }
+      };
+      st.walk({
+        beginLine() { text = ""; boxes = []; },
+        onChar(c, origin, f, size, q) {
+          const box = c.trim() ? [Math.min(q[0], q[4]), Math.min(q[1], q[3]), Math.max(q[2], q[6]), Math.max(q[5], q[7])] : null;
+          for (let k = 0; k < c.length; k++) boxes.push(box);
+          text += c;
+        },
+        endLine() { scan(); },
+      });
+      return { index: i, links: found };
+    });
   }
 
   // Links on one page, in page space. External links keep their address; internal ones their target page.
@@ -879,6 +1056,111 @@ export function createEngine(mupdf, host) {
     return { index: n, w: b[2] - b[0], h: b[3] - b[1] };
   }
 
+  // A new size for pages (A4, Letter…), in a copy of the whole file so undo is simply the old file again. The content
+  // is scaled to fit and centred (opts.mode "fit") or kept at its size and centred ("center"); comments, links and
+  // form fields move along. opts: { w, h (points, portrait), orient: "auto" | "portrait" | "landscape", mode }.
+  // Returns the copy and, per page, how positions on screen change: x' = s x + ox, y' = s y + oy.
+  function resizePages(id, indexes, opts) {
+    const e = entry(id);
+    const out = cloneDoc(e.doc);
+    const changes = [];
+    const dests = [];
+    try {
+      walkOutline(out, (item) => {
+        let d = null;
+        if (item.uri && !/^\w[\w+.-]*:/.test(item.uri)) { try { d = out.resolveLinkDestination(item.uri); } catch { d = null; } }
+        dests.push(d);
+      });
+    } catch { /* no bookmarks */ }
+    for (const i of indexes) {
+      const page = out.loadPage(i);
+      const obj = page.getObject();
+      const b = page.getBounds();
+      const dw = b[2] - b[0], dh = b[3] - b[1];
+      let W = Math.min(opts.w, opts.h), H = Math.max(opts.w, opts.h);
+      const landscape = opts.orient === "landscape" || (opts.orient !== "portrait" && dw > dh);
+      if (landscape) [W, H] = [H, W];
+      const s = opts.mode === "center" ? 1 : Math.min(W / dw, H / dh);
+      const ub = mupdf.Rect.transform(b, mupdf.Matrix.invert(page.getTransform()));
+      const r = obj.getInheritable("Rotate");
+      const rot = ((((r.isNumber() ? r.asNumber() : 0) % 360) + 360) % 360);
+      const Wu = rot % 180 ? H : W, Hu = rot % 180 ? W : H;
+      const tx = (Wu - (ub[2] - ub[0]) * s) / 2 - ub[0] * s, ty = (Hu - (ub[3] - ub[1]) * s) / 2 - ub[1] * s;
+      const contents = obj.get("Contents");
+      const arr = out.newArray();
+      arr.push(out.addStream(`q ${num(s)} 0 0 ${num(s)} ${num(tx)} ${num(ty)} cm\n`, {}));
+      if (contents.isArray()) contents.forEach((v) => arr.push(v));
+      else if (!contents.isNull()) arr.push(contents);
+      arr.push(out.addStream("\nQ\n", {}));
+      obj.put("Contents", arr);
+      obj.put("MediaBox", [0, 0, Wu, Hu]);
+      for (const k of ["CropBox", "BleedBox", "TrimBox", "ArtBox"]) obj.delete(k);
+      moveAnnots(out, obj, s, tx, ty);
+      changes.push({ index: i, w: W, h: H, s, ox: (W - dw * s) / 2, oy: (H - dh * s) / 2 });
+    }
+    // bookmarks pointing at a spot on a page that changed: the same spot on the new page (their places were read
+    // before the pages changed, in walkOutline's order)
+    const moved = new Map(changes.map((c) => [c.index, c]));
+    let k = 0;
+    try {
+      walkOutline(out, (item, it) => {
+        const d = dests[k++];
+        const c = d && moved.get(d.page);
+        if (c && ["XYZ", "FitH", "FitBH", "FitR"].includes(d.type) && Number.isFinite(d.y)) {
+          it.update({ ...item, uri: out.formatLinkURI({ ...d, x: Number.isFinite(d.x) ? d.x * c.s + c.ox : 0, y: d.y * c.s + c.oy }) });
+        }
+      });
+    } catch { /* bookmarks that cannot be read stay as they are */ }
+    const nid = register(out, e.name);
+    return { ...docInfo(nid), changes };
+  }
+
+  // Calls fn(item, iterator) for every bookmark, depth first, in the order they are shown.
+  function walkOutline(doc, fn) {
+    const it = doc.outlineIterator();
+    let count = 0;
+    const visit = (depth) => {
+      for (;;) {
+        const item = it.item();
+        if (!item || ++count > 5000) return;
+        fn(item, it);
+        if (depth < 16) { const r = it.down(); if (r === 0) visit(depth + 1); if (r !== -1) it.up(); }
+        if (it.next() !== 0) return;
+      }
+    };
+    visit(0);
+  }
+
+  // Moves a page's comments, links and fields with its content: p' = s p + t (PDF page space).
+  function moveAnnots(doc, obj, s, tx, ty) {
+    const arr = obj.get("Annots");
+    if (!arr.isArray()) return;
+    const pt = (v, i) => (i % 2 ? v * s + ty : v * s + tx);
+    const nums = (a) => { const o = []; a.forEach((v) => o.push(v.isNumber() ? v.asNumber() : 0)); return o; };
+    arr.forEach((a) => {
+      if (!a.isDictionary()) return;
+      const rect = a.get("Rect");
+      if (rect.isArray() && rect.length === 4) {
+        const q = nums(rect).map(pt);
+        a.put("Rect", [Math.min(q[0], q[2]), Math.min(q[1], q[3]), Math.max(q[0], q[2]), Math.max(q[1], q[3])]);
+      }
+      for (const k of ["QuadPoints", "Vertices", "L", "CL"]) {
+        const v = a.get(k);
+        if (v.isArray()) a.put(k, nums(v).map(pt));
+      }
+      const ink = a.get("InkList");
+      if (ink.isArray()) {
+        const lists = doc.newArray();
+        ink.forEach((l) => { if (l.isArray()) lists.push(nums(l).map(pt)); });
+        a.put("InkList", lists);
+      }
+      const rd = a.get("RD");
+      if (rd.isArray()) a.put("RD", nums(rd).map((v) => v * s));
+      const da = a.get("DA");
+      if (s !== 1 && da.isString()) a.put("DA", doc.newString(da.asString().replace(/(\d+(?:\.\d+)?)\s+Tf/, (m, n) => `${num(Number(n) * s)} Tf`)));
+    });
+  }
+
   // Crops a page by margins as seen on screen ([top, right, bottom, left], points): sets its CropBox.
   // Returns the new size and the page's own CropBox before, so undo can put exactly that back.
   function cropPage(id, index, m) {
@@ -1136,6 +1418,17 @@ export function createEngine(mupdf, host) {
         const segs = cloudSegments(o.x, o.y, o.w, o.h);
         const p = [`${num(segs[0][0])} ${num(segs[0][1])} m`];
         for (const g of segs) p.push(`${num(g[2])} ${num(g[3])} ${num(g[4])} ${num(g[5])} ${num(g[6])} ${num(g[7])} c`);
+        ops.push(`${p.join(" ")} h ${o.fill && o.stroke ? "B" : o.fill ? "f" : "S"}`, "Q");
+        break;
+      }
+      case "polygon": {
+        if ((!o.fill && !o.stroke) || !o.points || o.points.length < 6) break;
+        ops.push("q 1 J 1 j");
+        if (o.opacity != null && o.opacity < 1) ops.push(`/${cb.gs(o.opacity)} gs`);
+        if (o.fill) ops.push(`${rgb(o.fill)} rg`);
+        if (o.stroke) ops.push(`${rgb(o.stroke)} RG ${num(o.lineWidth || 1)} w`);
+        const p = [];
+        for (let i = 0; i + 1 < o.points.length; i += 2) p.push(`${num(o.points[i])} ${num(o.points[i + 1])} ${i ? "l" : "m"}`);
         ops.push(`${p.join(" ")} h ${o.fill && o.stroke ? "B" : o.fill ? "f" : "S"}`, "Q");
         break;
       }
@@ -2077,6 +2370,18 @@ export function createEngine(mupdf, host) {
         const parent = live.find((a) => a.getObject().asIndirect() === s.target.asIndirect());
         if (parent) addStatus(p3, parent, s);
       }
+    }
+    // links: to a web address, or to a page of this document (at its new place; left out when the page is gone)
+    for (const o of objs) {
+      if (o.type !== "link") continue;
+      let uri = o.uri || "";
+      if (!uri && o.to) {
+        const to = ctx.keyIndex?.get(o.to);
+        if (!(to >= 0)) continue;
+        uri = doc.formatLinkURI({ type: "XYZ", chapter: 0, page: to, x: 0, y: Number.isFinite(o.toY) ? Math.max(0, o.toY) : 0, width: 0, height: 0, zoom: NaN });
+      }
+      if (!uri || !(o.w > 0 && o.h > 0)) continue;
+      try { p3.createLink([o.x, o.y, o.x + o.w, o.y + o.h], uri); } catch { /* an address the file cannot hold is left out */ }
     }
     p3.update();
     const fields = objs.filter((o) => o.type === "field");
@@ -3042,8 +3347,10 @@ export function createEngine(mupdf, host) {
       });
       graftForms(out, used);
     }
-    // User edits, page by page (ctx: what the pages share, such as the names of new form fields)
-    const ctx = {};
+    // User edits, page by page (ctx: what the pages share, such as the names of new form fields, and where each
+    // page landed, for links to a page)
+    const ctx = { keyIndex: new Map() };
+    spec.pages.forEach((p, i) => { if (p.key && !ctx.keyIndex.has(p.key)) ctx.keyIndex.set(p.key, i); });
     for (let i = 0; i < spec.pages.length; i++) {
       const objs = spec.objects?.[spec.pages[i].key];
       if (objs && objs.length) await applyObjects(out, i, objs, ctx);
@@ -3061,6 +3368,9 @@ export function createEngine(mupdf, host) {
       mupdf.emptyStore?.();
       return res;
     }
+    // Bookmarks: the ones made or changed here, else the files' own on the pages that came along
+    if (Array.isArray(spec.outline)) writeOutline(out, spec.outline);
+    else if (!src) writeOutline(out, derivedOutline(spec.pages));
     if (spec.attachments) setAttachments(out, spec.attachments);
     if (spec.clean) await cleanDoc(out, spec.clean);
     if (spec.flatten?.forms || spec.flatten?.annots) out.bake(Boolean(spec.flatten.annots), Boolean(spec.flatten.forms));
@@ -3185,6 +3495,7 @@ export function createEngine(mupdf, host) {
   return {
     open, unlock, openImage, blank, close, info: docInfo,
     render, renderPng, lines, words, slidesData, prepareSignature, signatures, signatureData, rangeDigest, selection, search, text, outline, links, props,
+    headings, webLinks, resizePages,
     annots, markedText, caretAt, commentSummary, pageLabels,
     addAnnots, removeAnnots, importFdf, mergeComments, fieldValues, fillFields, detectFields, textStats, transitions,
     attachments, attachmentData, extractImages,

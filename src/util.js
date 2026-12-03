@@ -348,6 +348,24 @@ const ICONS = {
   clearform: '<path d="M20 20H9l-5-5a2 2 0 0 1 0-2.8l8-8a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L13 19"/><path d="M8 10l6 6"/>',
   chevup: '<path d="M6 15l6-6 6 6"/>',
   play: '<path d="M7 5v14l12-7z"/>',
+  snapshot: '<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><circle cx="12" cy="12" r="3"/>',
+  clipboard: '<rect x="6" y="4" width="12" height="17" rx="1.5"/><path d="M9.5 4V3a1 1 0 011-1h3a1 1 0 011 1v1M9 10h6M9 14h6M9 18h3"/>',
+  paste: '<path d="M9 4H7a1 1 0 00-1 1v15a1 1 0 001 1h10a1 1 0 001-1V5a1 1 0 00-1-1h-2"/><rect x="9" y="2.5" width="6" height="3" rx="1"/><path d="M12 9v7M9 13l3 3 3-3"/>',
+  bookmarkadd: '<path d="M7 3h10v18l-5-4-5 4z"/><path d="M12 7v6M9 10h6"/>',
+  headings: '<path d="M5 5v14M13 5v14M5 12h8M17 8h3M17 13h3M17 18h3"/>',
+  files: '<path d="M8 7V4a1 1 0 011-1h7l4 4v11a1 1 0 01-1 1h-3"/><path d="M4 8a1 1 0 011-1h7l4 4v9a1 1 0 01-1 1H5a1 1 0 01-1-1z"/>',
+  globe: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.4 2.4 2.4 13.6 0 16M12 4c-2.4 2.4-2.4 13.6 0 16"/>',
+  weblinks: '<circle cx="12" cy="10" r="6.5"/><path d="M5.5 10h13M12 3.5c1.9 1.9 1.9 11.1 0 13M12 3.5c-1.9 1.9-1.9 11.1 0 13M5 21h14"/>',
+  polygon: '<path d="M12 3l8 6-3 11H7L4 9z"/>',
+  pagesize: '<rect x="5" y="3" width="14" height="18" rx="1"/><path d="M9 9l6 6M15 11v4h-4M9 13V9h4"/>',
+  target: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  indent: '<path d="M4 5h16M10 10h10M10 14h10M4 19h16M4 9l3 3-3 3"/>',
+  outdent: '<path d="M4 5h16M10 10h10M10 14h10M4 19h16M7 9l-3 3 3 3"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  expand: '<path d="M7 7l5 5 5-5M7 13l5 5 5-5"/>',
+  collapse: '<path d="M7 11l5-5 5 5M7 17l5-5 5 5"/>',
   readmode: '<path d="M3 5.5c3-1.2 6-1 9 1 3-2 6-2.2 9-1V19c-3-1.2-6-1-9 1-3-2-6-2.2-9-1z"/><path d="M12 6.5V20"/>',
   attach: '<path d="M20.5 11.5l-8.6 8.6a5 5 0 01-7.1-7.1l8.6-8.6a3.4 3.4 0 014.8 4.8l-8.6 8.6a1.7 1.7 0 01-2.4-2.4l7.9-7.9"/>',
   background: '<rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M5 9l6-6M5 15L17 3M6 21L19 8M12 21l7-7"/>',
@@ -408,6 +426,7 @@ export function kindOf(file, bytes) {
   if (/\.(cbz)$/.test(name)) return "cbz";
   if (/\.(svg)$/.test(name)) return "svg";
   if (name.endsWith(".pdf")) return "pdf";
+  if (name.endsWith(".txt") || file.type === "text/plain") return "txt";
   return "unknown";
 }
 

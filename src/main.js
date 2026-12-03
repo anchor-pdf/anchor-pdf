@@ -5,7 +5,7 @@ import { state, on, emit, history, newKey, setPages, pageByKey, search, setObjec
 import { call, startWorker } from "./rpc.js";
 import { usCustomary } from "./util.js";
 import { $, $$, h, icon, toast, readFile, kindOf, jpegOrientation, normalizeImage, clamp, clone, uid, mod, baseName, debounce, openDialog, popupMenu, panelId, closePanel, saveFile, isMac } from "./util.js";
-import { initViewer, setZoom, fitZoom, setSpread, setSinglePage, setCoverPage, setReverseView, pairStart, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages, setHideComments, MARK_NAMES, editTextbox, openComment, FIELD_NAMES } from "./viewer.js";
+import { initViewer, setZoom, fitZoom, setSpread, setSinglePage, setCoverPage, setReverseView, pairStart, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages, setHideComments, MARK_NAMES, editTextbox, openComment, FIELD_NAMES, finishPolygon } from "./viewer.js";
 import { commentsPanel, makeSummary } from "./comments.js";
 import { labelFor } from "./numbering.js";
 import { FIELD_KINDS, FIELD_ICONS, DATE_FORMATS, fieldQuick, fieldPanel, fieldCount } from "./formfields.js";
@@ -34,6 +34,10 @@ import { openWriter } from "./writer.js";
 import { importComments, exportComments, mailComments, exportFormData, importFormData, collectAnswers, findFormFields } from "./review.js";
 import { backgroundPanel, restrictPanel, protectManyDialog, attachmentsPanel, exportImages, replacePages } from "./doctools.js";
 import { toggleTextView, closeTextView, textViewOpen, toggleRulers, rulersOn, toggleLoupe, loupeOn, toggleReadAloud, readingAloud, stopReading, transitionsPanel, playTransition, transitionFor } from "./viewtools.js";
+import { addBookmark, bookmarksFromHeadings, bookmarkPerFile } from "./bookmarks.js";
+import { initClipboard, snapshot as snapshotArea, copyItem, pasteFromButton, pdfFromClipboard } from "./clipboard.js";
+import { linkControls, linksFromAddresses } from "./links.js";
+import { pageSizeDialog } from "./pagesize.js";
 
 const app = $("#app");
 let pendingIntent = null;
@@ -59,6 +63,8 @@ const TOOLS = [
   { id: "edittext", label: t("Edit text"), short: ts("Edit text"), icon: "edittext", hint: t("Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. Beta: the replacement font can look slightly different.") },
   { id: "image", label: t("Picture"), short: ts("Picture"), icon: "image", action: () => pickImage() },
   { id: "whiteout", label: t("White-out"), short: ts("White-out"), icon: "whiteout", hint: t("Drag to cover something with white. It only hides it: for private data use Redact.") },
+  { id: "link", label: t("Link"), short: ts("Link"), icon: "link", side: false, hint: t("Drag a box over the words or picture that should be the link, then type a web address or choose a page.") },
+  { id: "snapshot", label: t("SnapShot"), short: ts("SnapShot"), icon: "snapshot", side: false, hint: t("Drag over part of the page: it is copied as a picture, ready to paste anywhere.") },
   { group: t("Comment") },
   { id: "highlight", label: t("Highlight"), short: ts("Highlight"), icon: "highlight", hint: t("Drag across text to highlight it. On pictures, drag a box.") },
   { id: "note", label: t("Comment"), short: ts("Comment"), icon: "note", hint: t("Click to stick a comment on the page.") },
@@ -318,6 +324,16 @@ function commandList() {
     { label: state.singlePage ? t("Pages one below the other") : t("One page at a time"), keys: ["single page", "one page", "page by page", "no scrolling"], icon: "singlepage", when: doc, run: () => setSinglePage(!state.singlePage) },
     { label: t("Cover page: the first page alone, then pairs"), keys: ["cover", "book", "two pages", "facing pages", "spread"], icon: "coverpage", when: doc, run: () => { if (!state.spread) setSpread(true); setCoverPage(!state.coverPage); } },
     { label: state.reverseView ? t("Pages in their own order") : t("Reverse view: last page first"), keys: ["reverse view", "backwards", "last page first", "reverse order"], icon: "reverseview", when: doc, run: () => setReverseView(!state.reverseView) },
+    { label: t("Add a bookmark for this page"), keys: ["bookmark", "add bookmark", "outline", "chapter", "table of contents", "ctrl+b"], icon: "bookmarkadd", hint: "Ctrl+B", when: doc, run: () => addBookmark() },
+    { label: t("Bookmarks from the headings"), keys: ["auto bookmarks", "bookmarks from headings", "table of contents", "outline", "chapters"], icon: "headings", when: doc, run: () => bookmarksFromHeadings() },
+    { label: t("A bookmark for each file"), keys: ["binder", "bookmark per file", "combined files", "merge bookmarks"], icon: "files", when: () => new Set(state.pages.map((p) => p.src)).size > 1, run: () => bookmarkPerFile() },
+    tool("link", t("Link: to a web address, an e-mail address or a page"), ["link", "hyperlink", "url", "web address", "go to page", "anchor"]),
+    { label: t("Links from web addresses in the text"), keys: ["web links", "make links", "clickable addresses", "hyperlinks", "urls", "e-mail links"], icon: "weblinks", when: doc, run: () => linksFromAddresses() },
+    tool("snapshot", t("SnapShot: copy part of a page as a picture"), ["snapshot", "screenshot", "copy picture", "copy area", "capture", "clip"]),
+    { label: t("Paste a picture or text onto the page"), keys: ["paste", "clipboard", "ctrl+v", "insert from clipboard"], icon: "paste", hint: "Ctrl+V", when: doc, run: () => pasteFromButton() },
+    { label: t("PDF from the clipboard: a copied picture or text"), keys: ["from clipboard", "clipboard to pdf", "paste as pdf", "screenshot to pdf", "text to pdf"], icon: "clipboard", run: () => pdfFromClipboard() },
+    { label: t("Polygon"), keys: ["polygon", "shape", "triangle", "outline area"], icon: "polygon", when: doc, run: () => RB_EXTRA.polygon.run() },
+    { label: t("Page size: A4, Letter or your own"), keys: ["page size", "resize pages", "scale pages", "a4", "letter", "paper size", "fit to a4"], icon: "pagesize", when: doc, run: () => RB_EXTRA.pagesize.run() },
     { label: t("Read mode: only the pages, no bars"), keys: ["read mode", "reading mode", "focus", "bigger", "more room", "hide toolbars", "hide ribbon", "hide bars", "distraction free", "clean view", "ctrl+h"], icon: "readmode", when: doc, run: () => setReadMode(!readModeOn()) },
     { label: t("Page background: a colour or picture behind the pages"), keys: ["background", "page colour", "page color", "paper colour", "backdrop", "letterhead"], icon: "background", when: doc, run: () => RB_EXTRA.background.run() },
     { label: t("Restrict editing: printing, copying, changes"), keys: ["permissions", "restrict", "no printing", "no copying", "prevent editing", "owner password", "security"], icon: "restrict", when: doc, run: () => RB_EXTRA.restrict.run() },
@@ -539,6 +555,14 @@ const RB_EXTRA = {
   exportimages: { label: () => t("Pictures as files"), icon: "pictures", run: () => exportImages() },
   replacepages: { label: () => t("Replace pages"), icon: "replacepages", run: () => replacePages() },
   newblank: { label: () => t("Blank PDF"), icon: "newblank", run: () => newBlankDocument(), always: true },
+  fromclipboard: { label: () => t("From clipboard"), icon: "clipboard", run: () => pdfFromClipboard(), always: true },
+  paste: { label: () => t("Paste"), icon: "paste", run: () => pasteFromButton() },
+  addbookmark: { label: () => t("Add bookmark"), icon: "bookmarkadd", run: () => addBookmark() },
+  autobookmarks: { label: () => t("From headings"), icon: "headings", run: () => bookmarksFromHeadings() },
+  bookmarkperfile: { label: () => t("One per file"), icon: "files", run: () => bookmarkPerFile(), enabled: () => new Set(state.pages.map((p) => p.src)).size > 1 },
+  weblinks: { label: () => t("Web links"), icon: "weblinks", run: () => linksFromAddresses() },
+  polygon: { label: () => t("Polygon"), icon: "polygon", run: () => { state.style.shape.kind = "polygon"; activateTool(toolById("shapes")); renderCtx(); renderRail(); }, on: () => state.tool === "shapes" && state.view === "edit" && state.style.shape.kind === "polygon" },
+  pagesize: { label: () => t("Page size"), icon: "pagesize", run: () => togglePanel("pagesize", pageSizeDialog), on: () => panelId() === "pagesize" },
   readaloud: { label: () => t("Read aloud"), icon: "speaker", run: () => toggleReadAloud(), on: () => readingAloud() },
   loupe: { label: () => t("Loupe"), icon: "loupe", run: () => toggleLoupe(), on: () => loupeOn() },
   rulers: { label: () => t("Rulers"), icon: "ruler", run: () => toggleRulers(), on: () => rulersOn() },
@@ -620,7 +644,7 @@ function ribbonMenu(e) {
 // [id, tab name, [[group name, [tool or action ids]]]]; a "." in front: a small button, three to a column
 const RIBBON = () => [
   ["home", t("Home"), [
-    [t("Tools"), ["select", "hand"]],
+    [t("Tools"), ["select", "hand", ".snapshot", ".paste", ".addbookmark"]],
     [t("Zoom"), ["fitwidth", "fitpage", ".zoomin", ".zoomout", ".twopages"]],
     [t("Edit"), ["text", "edittext", ".image", ".whiteout", ".shapes"]],
     [t("Comment"), ["highlight", "note", ".draw", ".stamp"]],
@@ -631,13 +655,15 @@ const RIBBON = () => [
   ["edit", t("Edit"), [
     [t("Text"), ["text", "edittext", "whiteout"]],
     [t("Insert"), ["image", "shapes", "draw", "stamp", "attachments"]],
+    [t("Links"), ["link", ".weblinks"]],
+    [t("Bookmarks"), ["addbookmark", ".autobookmarks", ".bookmarkperfile"]],
     [t("Pages"), ["numbers", "watermark", "background"]],
     [t("Find"), ["find"]],
   ]],
   ["comment", t("Comment"), [
     [t("Mark text"), ["highlight", ".underline", ".strike", ".squiggly", ".replace", ".insert"]],
     [t("Comment"), ["note", "textbox", "callout"]],
-    [t("Draw"), ["draw", "shapes", ".cloud"]],
+    [t("Draw"), ["draw", "shapes", ".cloud", ".polygon"]],
     [t("Stamp"), ["stamp"]],
     [t("Comments"), ["comments", ".summary", ".hidecomments"]],
     [t("Review"), [".importcomments", ".exportcomments", ".mailcomments"]],
@@ -658,11 +684,11 @@ const RIBBON = () => [
   ["pages", t("Pages"), [
     [t("Organize"), ["pages", ".rotl", ".rotr", ".duplicate", ".reverse", ".interleave"]],
     [t("Insert"), [".blankpage", ".addfiles", ".replacepages"]],
-    [t("Change"), ["crop", "numbers", "watermark", ".headerfooter", ".bates", ".labels", ".transitions", ".background"]],
+    [t("Change"), ["crop", "numbers", "watermark", ".pagesize", ".headerfooter", ".bates", ".labels", ".transitions", ".background"]],
     [t("Split"), [".extractpage", ".split"]],
   ]],
   ["convert", t("Convert"), [
-    [t("Create"), ["write", "imagestopdf", "einvoice", "newblank"]],
+    [t("Create"), ["write", "imagestopdf", "einvoice", "newblank", "fromclipboard"]],
     [t("Export"), ["convert", "exportimages"]],
     [t("Improve"), ["ocr", "compress"]],
     [t("Compare"), ["compare"]],
@@ -921,7 +947,7 @@ function renderCtx() {
   if (state.view === "organize") {
     parts.push(h("span", { class: "hint" }, t("Drag pages to reorder them. Select pages with click, Ctrl+click or Shift+click.")));
   } else if (o) {
-    const names = { field: FIELD_NAMES()[o.kind], text: t("Text"), edittext: t("Edited text"), image: t("Picture"), rect: t("Rectangle"), ellipse: t("Ellipse"), line: t("Line"), ink: t("Drawing"), whiteout: "White-out", redact: t("Redaction"), highlight: MARK_NAMES()[o.style || "highlight"], note: t("Comment"), caret: MARK_NAMES().insert, textbox: o.callout ? t("Callout") : t("Text box"), cloud: t("Cloud") };
+    const names = { field: FIELD_NAMES()[o.kind], text: t("Text"), edittext: t("Edited text"), image: t("Picture"), rect: t("Rectangle"), ellipse: t("Ellipse"), line: t("Line"), ink: t("Drawing"), whiteout: "White-out", redact: t("Redaction"), highlight: MARK_NAMES()[o.style || "highlight"], note: t("Comment"), caret: MARK_NAMES().insert, textbox: o.callout ? t("Callout") : t("Text box"), cloud: t("Cloud"), polygon: t("Polygon"), link: t("Link") };
     parts.push(h("strong", {}, names[o.type] || t("Item")));
     if (o.type === "text" || o.type === "edittext") {
       parts.push(...textControls(() => o, (patch) => { updateSelected(t("Change text style"), (x) => Object.assign(x, patch)); renderCtx(); }));
@@ -939,11 +965,12 @@ function renderCtx() {
       parts.push(swatches(COLORS, o.color, (c) => { updateSelected(t("Change colour"), (x) => (x.color = c)); renderCtx(); }));
       parts.push(h("button", { type: "button", class: "secondary", onclick: () => openComment(sel.key, o.id) }, t("Words…")));
     }
-    if (["rect", "ellipse", "line", "ink", "cloud"].includes(o.type)) {
+    if (o.type === "link") parts.push(...linkControls(o, seg));
+    if (["rect", "ellipse", "line", "ink", "cloud", "polygon"].includes(o.type)) {
       parts.push(swatches(COLORS, o.stroke, (c) => { updateSelected(t("Change colour"), (x) => (x.stroke = c)); renderCtx(); }));
       parts.push(h("label", {}, t("Line"), h("select", { onchange: (e) => updateSelected(t("Change line"), (x) => (x.lineWidth = Number(e.target.value))) }, [1, 2, 3, 5, 8].map((w) => h("option", { value: w, selected: w === o.lineWidth }, `${w} pt`)))));
     }
-    if (o.type === "rect" || o.type === "ellipse" || o.type === "cloud") {
+    if (o.type === "rect" || o.type === "ellipse" || o.type === "cloud" || o.type === "polygon") {
       parts.push(h("label", {}, h("input", { type: "checkbox", checked: Boolean(o.fill), onchange: (e) => { updateSelected(t("Change fill"), (x) => (x.fill = e.target.checked ? x.stroke : null)); } }), t("Filled")));
     }
     if (o.type === "highlight") {
@@ -954,7 +981,7 @@ function renderCtx() {
       parts.push(h("label", {}, t("Opacity"), h("input", { type: "range", min: 0.1, max: 1, step: 0.05, value: o.opacity ?? 1, style: { width: "110px" }, onchange: (e) => updateSelected(t("Change opacity"), (x) => (x.opacity = Number(e.target.value))) })));
       parts.push(h("span", { class: "hint" }, t("Drag a corner to resize. Hold Shift to stretch.")));
     }
-    if (["image", "text", "ink", "rect", "ellipse", "line", "cloud", "textbox"].includes(o.type) && state.pages.length > 1) {
+    if (["image", "text", "ink", "rect", "ellipse", "line", "cloud", "textbox", "polygon", "link"].includes(o.type) && state.pages.length > 1) {
       parts.push(h("button", { type: "button", class: "secondary", title: t("Put a copy at the same place on every other page"), onclick: () => copyToAllPages(sel.key, sel.id) }, icon("allpages", 18), t("On every page")));
     }
     if (o.type === "redact") parts.push(h("span", { class: "hint" }, t("Removed for good when you download.")));
@@ -969,10 +996,10 @@ function renderCtx() {
       parts.push(swatches(COLORS, st.draw.color, (c) => { st.draw.color = c; renderCtx(); }));
       parts.push(h("label", {}, t("Pen"), h("select", { onchange: (e) => (st.draw.width = Number(e.target.value)) }, [1, 2, 3, 5, 8, 12].map((w) => h("option", { value: w, selected: w === st.draw.width }, `${w} pt`)))));
     } else if (state.tool === "shapes") {
-      parts.push(seg([["rect", t("Rectangle"), "rect"], ["ellipse", t("Ellipse"), "ellipse"], ["line", t("Line"), "line"], ["arrow", t("Arrow"), "arrow"], ["cloud", t("Cloud"), "cloud"]], st.shape.kind, (k) => { st.shape.kind = k; renderCtx(); renderRail(); }, t("Shape")));
+      parts.push(seg([["rect", t("Rectangle"), "rect"], ["ellipse", t("Ellipse"), "ellipse"], ["line", t("Line"), "line"], ["arrow", t("Arrow"), "arrow"], ["cloud", t("Cloud"), "cloud"], ["polygon", t("Polygon"), "polygon"]], st.shape.kind, (k) => { finishPolygon(); st.shape.kind = k; renderCtx(); renderRail(); }, t("Shape")));
       parts.push(swatches(COLORS, st.shape.color, (c) => { st.shape.color = c; if (st.shape.fill) st.shape.fill = c; renderCtx(); }));
       parts.push(h("label", {}, t("Line"), h("select", { onchange: (e) => (st.shape.width = Number(e.target.value)) }, [1, 2, 3, 5, 8].map((w) => h("option", { value: w, selected: w === st.shape.width }, `${w} pt`)))));
-      if (["rect", "ellipse", "cloud"].includes(st.shape.kind)) parts.push(h("label", {}, h("input", { type: "checkbox", checked: Boolean(st.shape.fill), onchange: (e) => (st.shape.fill = e.target.checked ? st.shape.color : "") }), t("Filled")));
+      if (["rect", "ellipse", "cloud", "polygon"].includes(st.shape.kind)) parts.push(h("label", {}, h("input", { type: "checkbox", checked: Boolean(st.shape.fill), onchange: (e) => (st.shape.fill = e.target.checked ? st.shape.color : "") }), t("Filled")));
     } else if (state.tool === "highlight") {
       const hs = st.highlight;
       parts.push(seg(["highlight", "underline", "strike", "squiggly", "replace", "insert"].map((k) => [k, MARK_NAMES()[k], k]), hs.kind, (k) => { hs.kind = k; renderCtx(); renderRail(); }, t("Kind of mark")));
@@ -994,6 +1021,8 @@ function renderCtx() {
     let hint = cur?.hint;
     if (state.tool === "highlight") hint = { insert: t("Click between two words where new words should go."), replace: t("Drag across the words to replace, then type the new ones."), underline: t("Drag across the words to underline."), strike: t("Drag across the words to strike out."), squiggly: t("Drag across the words to mark with a wavy line.") }[st.highlight.kind] || hint;
     if (state.tool === "note") hint = { textbox: t("Drag a box on the page, or click, then type."), callout: t("Click the spot the arrow points at, then type. Drag the box to move it.") }[st.note.kind] || hint;
+    if (state.tool === "shapes" && st.shape.kind === "polygon") hint = t("Click each corner. Double-click, press Enter or click the first corner to finish.");
+    if (state.tool === "link") parts.push(h("button", { type: "button", class: "secondary", title: t("Every web and e-mail address in the text becomes a link"), onclick: () => linksFromAddresses() }, icon("weblinks", 18), t("Links from web addresses")));
     if (hint) parts.push(h("span", { class: "hint" }, hint));
     // Reading with Select or Hand: no bar, so the page has the room (the hint is the button's tooltip, Find is Ctrl+F)
     hide = ["select", "hand"].includes(state.tool);
@@ -1009,9 +1038,9 @@ function renderCtx() {
    Opening files
    ====================================================================== */
 
-const MIME = { pdf: "application/pdf", xps: "application/oxps", epub: "application/epub+zip", cbz: "application/vnd.comicbook+zip", svg: "image/svg+xml", tiff: "image/tiff" };
+const MIME = { pdf: "application/pdf", xps: "application/oxps", epub: "application/epub+zip", cbz: "application/vnd.comicbook+zip", svg: "image/svg+xml", tiff: "image/tiff", txt: "text/plain" };
 
-const ALL_TYPES = ".pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.xps,.oxps,.epub,.cbz,.svg,.heic,.heif,.avif,.xml,application/pdf,image/*";
+const ALL_TYPES = ".pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.xps,.oxps,.epub,.cbz,.svg,.heic,.heif,.avif,.xml,.txt,application/pdf,image/*,text/plain";
 const XML_TYPES = ".xml,application/xml,text/xml";
 let pendingInsert = null;
 
@@ -1119,7 +1148,7 @@ async function openFiles(fileList, { insertAt = null, handle = null, newTab = fa
         const kind = kindOf(f, bytes);
         let info;
         if (kind === "pdf" && files.length === 1) singlePdf = true;
-        if (["pdf", "xps", "epub", "cbz", "svg", "tiff"].includes(kind)) {
+        if (["pdf", "xps", "epub", "cbz", "svg", "tiff", "txt"].includes(kind)) {
           info = await call("open", [bytes, f.name, MIME[kind]], { transfer: [bytes.buffer] });
           let wrong = false, password = null;
           while (info.needsPassword) {
@@ -1229,9 +1258,15 @@ function rotateObjects(key, w, ht, delta) {
         if (o.cover) Object.assign(o.cover, rotBox(o.cover.x, o.cover.y, o.cover.w, o.cover.h, w, ht, d));
         break;
       }
-      case "rect": case "ellipse": case "whiteout": case "cloud": case "field":
+      case "rect": case "ellipse": case "whiteout": case "cloud": case "field": case "link":
         Object.assign(o, rotBox(o.x, o.y, o.w, o.h, w, ht, d));
         break;
+      case "polygon": {
+        const out = [];
+        for (let i = 0; i + 1 < o.points.length; i += 2) out.push(...rotPoint(o.points[i], o.points[i + 1], w, ht, d));
+        o.points = out;
+        break;
+      }
       case "textbox": { // the box keeps its shape (its words stay level); its middle and the callout's tip turn
         const [cx, cy] = rotPoint(o.x + o.w / 2, o.y + o.h / 2, w, ht, d);
         o.x = cx - o.w / 2; o.y = cy - o.h / 2;
@@ -2356,6 +2391,10 @@ function wireKeys() {
     if (!state.pages.length) return;
     if (e.key === "Escape" && textViewOpen() && !document.querySelector("dialog[open]")) { e.preventDefault(); closeTextView(); return; }
     if (e.ctrlKey && !e.altKey && !e.shiftKey && k === "h") { e.preventDefault(); setReadMode(!readModeOn()); return; }
+    if (mod(e) && !e.shiftKey && !e.altKey && k === "b" && !inField && state.view === "edit") { e.preventDefault(); addBookmark(); return; }
+    if (mod(e) && !e.shiftKey && !e.altKey && (k === "c" || k === "x") && !inField && state.selection && !isEditing() && !window.getSelection()?.toString()) {
+      if (copyItem(k === "x")) { e.preventDefault(); return; }
+    }
     if (e.key === "Escape" && readModeOn() && !inField && !state.selection && !isEditing() && !document.querySelector("dialog[open]") && $("#menu").hidden) { e.preventDefault(); if (!$("#findbar").hidden) closeFind(); else setReadMode(false); return; }
     if (app.classList.contains("reading")) {
       if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(e.key)) { e.preventDefault(); step(1); }
@@ -2387,6 +2426,7 @@ function init() {
   const pageTools = { duplicate: duplicatePages, reverse: reversePages, interleave: interleaveDialog, crop: (o) => togglePanel("crop", () => cropDialog(o)) };
   initOrganizer({ rotate: rotatePages, addFiles: () => chooseFiles({ insertAt: state.pages.length }), ...pageTools });
   initSidebar({ rotate: rotatePages, addFiles: (at) => chooseFiles({ insertAt: at }), ...pageTools });
+  initClipboard({ openFiles });
   initCompare({ show: () => setView("compare"), hide: (prev) => setView(prev && prev !== "compare" ? prev : "edit") });
   wireTopbar();
   wireFilePicker();
@@ -2399,6 +2439,8 @@ function init() {
   document.documentElement.dataset.ready = "1"; // see app.css: the filled-in parts may show now
 
   on((what, detail) => {
+    if (what === "snapshot") snapshotArea(detail);
+    if (what === "link-added") requestAnimationFrame(() => $("#ctxbar .link-uri")?.focus());
     if (what === "pages") { renderStatus(); renderDocName(); renderRail(); updateReadingBar(); if (!state.pages.length) setReadMode(false); else updateModeBar(); }
     if (what === "view" && state.view !== "edit") setReadMode(false);
     if (what === "file-handle" || what === "saved") { renderDocName(); renderSaveButton(); }

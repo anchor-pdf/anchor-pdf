@@ -82,6 +82,12 @@ async function pageObjects(list) {
       case "cloud":
         out.push({ type: "cloud", x: o.x, y: o.y, w: o.w, h: o.h, stroke: o.stroke ? hexToRgb(o.stroke) : null, fill: o.fill ? hexToRgb(o.fill) : null, lineWidth: o.lineWidth });
         break;
+      case "polygon":
+        out.push({ type: "polygon", points: o.points, stroke: o.stroke ? hexToRgb(o.stroke) : null, fill: o.fill ? hexToRgb(o.fill) : null, lineWidth: o.lineWidth });
+        break;
+      case "link": // to a web address, or to a page (by its key: the engine finds where it landed)
+        if (o.uri || o.to) out.push({ type: "link", x: o.x, y: o.y, w: o.w, h: o.h, uri: o.uri || "", to: o.uri ? null : o.to, toY: o.toY });
+        break;
       case "field":
         out.push({ type: "field", kind: o.kind, name: o.name, group: o.group, choice: o.choice, x: o.x, y: o.y, w: o.w, h: o.h, required: Boolean(o.required), readonly: Boolean(o.readonly),
           multiline: Boolean(o.multiline), size: o.size || 0, maxLen: o.maxLen || 0, options: o.options || [], editable: Boolean(o.editable), value: o.value || "", tip: o.tip || "", dateFmt: o.dateFmt });
@@ -97,6 +103,26 @@ async function pageObjects(list) {
     }
   }
   return out;
+}
+
+// The bookmarks made or changed here, pointing at pages of the new document; a bookmark whose page is not in it
+// hands its children up. null: none were changed, so the files' own come along (the engine maps them).
+export function outlineSpec(pages, doc = state) {
+  const tree = doc.settings.bookmarks;
+  if (!Array.isArray(tree)) return null;
+  const place = new Map();
+  pages.forEach((p, i) => { if (!place.has(p.key)) place.set(p.key, i); });
+  const map = (list) => {
+    const out = [];
+    for (const it of list || []) {
+      const kids = map(it.children);
+      const page = place.get(it.key);
+      if (page >= 0) out.push({ title: it.title, page, y: Number.isFinite(it.y) ? it.y : null, open: Boolean(it.open), children: kids });
+      else out.push(...kids);
+    }
+    return out;
+  };
+  return map(tree);
 }
 
 // The page background for the file: pages as indexes of the new document, the colour as RGB.
@@ -158,6 +184,8 @@ export async function buildSpec(opts = {}, pages = state.pages, doc = state) {
     if (bg) spec.background = bg;
     const att = await attachmentsSpec(pages, doc);
     if (att) spec.attachments = att;
+    const ol = outlineSpec(pages, doc);
+    if (ol) spec.outline = ol;
     // page transitions (full screen reading): one set for the page itself, else the one for every page
     const tr = s.transitions;
     if (tr && (tr.all || Object.keys(tr.pages || {}).length)) {

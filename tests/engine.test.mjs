@@ -524,5 +524,50 @@ check(pngs[0][1] === 0x50, "page to PNG");
   check(engine.extractImages(doc.id).length === 1 && engine.extractImages(engine.open(read("nav.pdf"), "nav.pdf").id).length === 0, "each picture once, and none in a text-only PDF");
 }
 
+// 25. bookmarks written and kept, headings, web addresses, links, page size, polygons
+{
+  const nav = engine.open(read("nav.pdf"), "nav.pdf");
+  const smp = engine.open(read("sample.pdf"), "sample.pdf");
+  // the files' own bookmarks follow their pages through a merge and a new order; a page left out takes its own along
+  const mixed = await engine.build({ pages: [{ src: smp.id, index: 0 }, { src: nav.id, index: 3 }, { src: nav.id, index: 2 }, { src: nav.id, index: 0 }], objects: {} });
+  const ol = engine.outline(engine.open(mixed.bytes, "mx.pdf").id);
+  const flat = []; const walk = (l, d) => l.forEach((o) => { flat.push(`${d}:${o.title}@${o.page}`); walk(o.children, d + 1); }); walk(ol, 0);
+  check(flat.join(" ") === "0:Introduction@3 0:Chapter 2@2 1:Section 2.1@1", `bookmarks follow their pages: ${flat.join(" ")}`);
+  // bookmarks made here replace the file's own, nested, with a spot on the page
+  const own = await engine.build({ pages: [0, 1, 2, 3].map((i) => ({ src: nav.id, index: i, key: "n" + i })), objects: {},
+    outline: [{ title: "Start", page: 0, open: true, children: [{ title: "Spot", page: 2, y: 300 }] }, { title: "End", page: 3 }] });
+  const ol2 = engine.outline(engine.open(own.bytes, "own.pdf").id);
+  check(ol2.length === 2 && ol2[0].title === "Start" && ol2[0].open && ol2[0].children[0].page === 2 && Math.abs(ol2[0].children[0].y - 300) < 0.5 && ol2[1].page === 3, "bookmarks made here are written nested, with their spot on the page");
+  const empty = await engine.build({ pages: [0, 1, 2, 3].map((i) => ({ src: nav.id, index: i })), objects: {}, outline: [] });
+  check(engine.outline(engine.open(empty.bytes, "e.pdf").id).length === 0, "an empty list takes the file's bookmarks away");
+  // headings
+  const hs = engine.headings(smp.id);
+  check(hs.length === 3 && hs.every((x, i) => x.page === i && x.level === 1 && /^Sample contract - page/.test(x.title)), `one heading per page in sample.pdf: ${hs.map((x) => x.title).join(", ")}`);
+  check(engine.headings(nav.id).map((x) => x.title).join("|") === "Introduction|Chapter 1|Chapter 2|Section 2.1", "Chapter 1 and Chapter 2 both count (numbers make them different)");
+  // web and e-mail addresses that are no link yet; links drawn here
+  const made = await engine.build({ pages: [{ src: engine.blank(595, 842).id, index: 0, key: "w" }], objects: { w: [
+    { type: "text", font: "sans", size: 12, color: [0, 0, 0], lines: ["See https://example.org/a, or www.example.net.", "Mail info@example.com (any day)."], x: 72, y: 100 },
+    { type: "link", x: 72, y: 200, w: 120, h: 20, uri: "https://anchor.fairdocks.com/" }, { type: "link", x: 72, y: 240, w: 120, h: 20, to: "w", toY: 50 },
+    { type: "polygon", points: [100, 300, 300, 300, 200, 450], stroke: [0, 0, 0], fill: [1, 0, 0], lineWidth: 1 }] } });
+  const w = engine.open(made.bytes, "w.pdf");
+  const found = engine.webLinks(w.id)[0].links.map((l) => l.uri).sort();
+  check(found.join(" ") === "https://example.org/a https://www.example.net mailto:info@example.com", `addresses in the text, without the full stop or bracket after them: ${found.join(" ")}`);
+  const ln = engine.links(w.id, 0);
+  check(ln.some((l) => l.uri === "https://anchor.fairdocks.com/") && ln.some((l) => !l.uri && l.page === 0), "drawn links to a web address and to a page");
+  const r = engine.render(w.id, 0, 1);
+  const at = (x, y) => r.pixels.slice(4 * (Math.round(y) * r.width + Math.round(x)), 4 * (Math.round(y) * r.width + Math.round(x)) + 3);
+  check(at(200, 380)[0] > 200 && at(200, 380)[1] < 60 && at(120, 440)[1] > 200, "a filled polygon is drawn into the page");
+  // page size: the copy has the new size, the content scaled and centred, comments moved along
+  const cm = engine.open(read("commented.pdf"), "commented.pdf");
+  const before = engine.annots(cm.id, 0).find((a) => a.type === "Highlight");
+  const rs = engine.resizePages(cm.id, [0], { w: 420, h: 595, orient: "auto", mode: "fit" });
+  const c = rs.changes[0];
+  const after = engine.annots(rs.id, 0).find((a) => a.type === "Highlight");
+  check(Math.round(rs.pages[0].w) === 420 && Math.round(rs.pages[0].h) === 595 && c.s < 1, `the page is A5 now (scale ${c.s.toFixed(3)})`);
+  check(Math.abs(after.rect[0] - (before.rect[0] * c.s + c.ox)) < 0.5 && Math.abs(after.rect[1] - (before.rect[1] * c.s + c.oy)) < 0.5 && after.marked === before.marked, "a highlight moves with its words");
+  const center = engine.resizePages(smp.id, [1], { w: 595.28, h: 1000, orient: "portrait", mode: "center" });
+  check(center.changes[0].s === 1 && Math.round(center.pages[1].h) === 1000 && Math.round(center.pages[0].h) === 842, "keeping the size centres the content on the new paper; other pages stay as they were");
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
 process.exit(failures ? 1 : 0);

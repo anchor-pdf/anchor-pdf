@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The left sidebar of the viewer: page thumbnails you can drag, rotate and delete
-// while you read, and the document's own bookmarks.
+// while you read, and the bookmarks (bookmarks.js).
 import { t, tn } from "./i18n.js";
 import { state, on, emit, setPages, newKey } from "./state.js";
 import { call } from "./rpc.js";
 import { $, $$, h, icon, toast, baseName, popupMenu } from "./util.js";
 import { thumbs, removePages } from "./organize.js";
 import { scrollToPage } from "./viewer.js";
+import { loadFileOutlines, renderOutline } from "./bookmarks.js";
 
 let hooks = { rotate: async () => {}, addFiles: () => {} };
 let tab = "pages";
 let thumbIO = null;
-const outlines = new Map(); // source id -> bookmark tree ([] when it has none)
 const THUMB = 112;
 
 export function initSidebar(h0) {
@@ -23,6 +23,7 @@ export function initSidebar(h0) {
   on((what) => {
     if (what === "pages") { renderThumbs(); loadOutlines(); }
     if (what === "current") markCurrent();
+    if (what === "show-bookmarks") showTab("bookmarks");
   });
 }
 
@@ -170,48 +171,14 @@ function pageMenu(key, where) {
 
 /* ---------- bookmarks ---------- */
 
+// The tab is there whenever a document is open: bookmarks can be added to any PDF.
 async function loadOutlines() {
-  const used = [...new Set(state.pages.map((p) => p.src))];
-  const missing = used.filter((id) => !outlines.has(id));
-  for (const id of missing) {
-    try { outlines.set(id, await call("outline", [id])); } catch { outlines.set(id, []); }
-  }
-  const any = used.some((id) => outlines.get(id)?.length);
+  const any = state.pages.length > 0;
   $("#tabBookmarks").hidden = !any;
   $("#sidebar").classList.toggle("has-tabs", any);
   if (!any && tab === "bookmarks") showTab("pages");
+  await loadFileOutlines();
   if (tab === "bookmarks") renderOutline();
-}
-
-function renderOutline() {
-  const box = $("#outline");
-  const used = [...new Set(state.pages.map((p) => p.src))];
-  const multi = used.filter((id) => outlines.get(id)?.length).length > 1;
-  const parts = [];
-  for (const src of used) {
-    const items = outlines.get(src) || [];
-    if (!items.length) continue;
-    if (multi) parts.push(h("div", { class: "ol-src" }, state.sources.get(src)?.name || ""));
-    parts.push(tree(items, src, 0));
-  }
-  box.replaceChildren(...(parts.length ? parts : [h("p", { class: "muted", style: { padding: "8px" } }, t("This document has no bookmarks."))]));
-}
-
-function tree(items, src, depth) {
-  return h("ul", { class: "ol", role: depth ? "group" : "tree" }, items.map((it) => {
-    const i = state.pages.findIndex((p) => p.src === src && p.index === it.page);
-    const go = h("button", { type: "button", class: "ol-item", role: "treeitem", title: i >= 0 ? t("{title} (page {1})", { title: it.title, "1": i + 1 }) : t("This page is not in the document any more"), disabled: i < 0 ? true : null, onclick: () => scrollToPage(i) }, it.title);
-    if (!it.children.length) return h("li", {}, h("div", { class: "ol-row" }, h("span", { class: "ol-gap" }), go));
-    const open = it.open || depth === 0;
-    const kids = tree(it.children, src, depth + 1);
-    kids.hidden = !open;
-    const toggle = h("button", { type: "button", class: "ol-tog icon ghost", "aria-expanded": String(open), "aria-label": open ? t("Collapse") : t("Expand"), onclick: () => {
-      kids.hidden = !kids.hidden;
-      toggle.setAttribute("aria-expanded", String(!kids.hidden));
-      toggle.setAttribute("aria-label", kids.hidden ? t("Expand") : t("Collapse"));
-    } }, icon("chevron", 14));
-    return h("li", {}, h("div", { class: "ol-row" }, toggle, go), kids);
-  }));
 }
 
 // The test suite and the find bar use this to check the tree is there.

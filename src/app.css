@@ -359,7 +359,19 @@ html:not([data-ready]) :is(.top-actions, .how) { visibility: hidden; }
 .thumb-mark { position: absolute; left: 10px; right: 10px; height: 3px; border-radius: 2px; background: var(--brand); pointer-events: none; }
 .side-foot { padding: 6px; border-top: 1px solid var(--line); }
 .side-foot button { width: 100%; justify-content: center; font-size: calc(13px * var(--text-scale, 1)); white-space: normal; height: auto; line-height: 1.2; padding-block: 5px; }
-.outline { flex: 1; min-height: 0; overflow: auto; padding: 8px 4px 16px; font-size: calc(13px * var(--text-scale, 1)); }
+.outline { flex: 1; min-height: 0; overflow: auto; padding: 0 4px 16px; font-size: calc(13px * var(--text-scale, 1)); }
+/* bookmarks: a bar to add and search them, the list under it */
+.ol-bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 2px; background: var(--panel); border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.ol-bar > .icon { margin-left: auto; }
+.ol-bar .ol-add { flex: none; min-height: 30px; padding: 0 8px; gap: 4px; font-size: calc(13px * var(--text-scale, 1)); }
+.ol-bar .ol-search { order: 3; flex: 1 1 100%; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: calc(13px * var(--text-scale, 1)); }
+.ol-bar .icon { flex: none; width: 30px; min-height: 30px; padding: 0; }
+.ol-item.picked { background: var(--brand-soft); color: var(--brand-strong); }
+.ol-more { flex: none; width: 24px; min-height: 26px; padding: 0; opacity: 0; color: var(--muted); }
+.ol-row:hover .ol-more, .ol-row:focus-within .ol-more, .ol-more:focus-visible { opacity: 1; }
+.ol-edit { flex: 1; min-width: 0; min-height: 26px; padding: 2px 6px; font-size: calc(13px * var(--text-scale, 1)); border: 1px solid var(--brand); border-radius: 6px; background: var(--bg); }
+.ol-empty { display: grid; gap: 10px; justify-items: start; padding: 8px 6px; }
+.ol-empty p, .ol-none { margin: 0; padding: 0 6px; font-size: calc(13px * var(--text-scale, 1)); line-height: 1.4; }
 .outline .ol { list-style: none; margin: 0; padding: 0 0 0 12px; }
 .outline > .ol { padding-left: 0; }
 .ol-row { display: flex; align-items: flex-start; gap: 0; }
@@ -401,6 +413,10 @@ textarea.obj-text { background: rgb(255 255 255 / 0.4); border: 0; outline: calc
 .obj-image { transform-origin: 0 0; cursor: move; user-select: none; -webkit-user-drag: none; }
 .obj-box { cursor: move; }
 .obj-whiteout { background: #fff; outline: calc(1px * var(--inv)) dashed rgb(0 0 0 / 0.25); }
+/* a link drawn here: a dashed frame on screen only (the saved file shows none) */
+.obj-link { cursor: move; border: calc(1.5px * var(--inv)) dashed #1d4ed8; background: rgb(29 78 216 / 0.07); border-radius: 2px; }
+.obj-link.empty { border-color: #c62828; background: rgb(198 40 40 / 0.06); }
+#app.reading .obj-link, #app.readmode .obj-link { border-color: transparent; background: transparent; }
 /* Redactions look like the result: solid black. While one is selected it turns see-through, to check what is under it. */
 .obj-redact { background: #000; }
 .obj-redact.sel { background: repeating-linear-gradient(-45deg, #111 0 6px, #333 6px 12px); opacity: 0.6; }
@@ -614,6 +630,13 @@ dialog::backdrop { background: rgb(10 20 14 / 0.45); }
 .row > label { display: flex; flex-direction: column; gap: 4px; font-size: calc(13px * var(--text-scale, 1)); color: var(--muted); }
 .row > label > * { color: var(--ink); }
 .options { display: grid; gap: 8px; }
+.ps-options fieldset { display: grid; gap: 6px; margin: 0; padding: 8px 10px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.ps-options legend { padding: 0 4px; font-weight: 600; font-size: calc(13px * var(--text-scale, 1)); }
+.ps-options .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ps-options label.check { display: flex; align-items: flex-start; gap: 10px; }
+.ps-options .row label.check { align-items: center; }
+.ps-options .row label.check input { margin-top: 0; }
+.ps-options label.field { display: grid; gap: 4px; }
 .option { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; padding: 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
 .option:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
 .option input { margin-top: 3px; accent-color: var(--brand); width: 18px; height: 18px; }
