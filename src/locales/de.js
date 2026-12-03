@@ -1647,4 +1647,9 @@ export default {
   "Untitled": "Unbenannt",
   "A new blank PDF. Add text, pictures or pages, then download it.": "Ein neues leeres PDF. Fügen Sie Text, Bilder oder Seiten hinzu und laden Sie es dann herunter.",
   "Could not make a blank PDF: ": "Leeres PDF konnte nicht erstellt werden: ",
+  "Read mode": "Lesemodus",
+  "Read mode: only the pages (Ctrl+H)": "Lesemodus: nur die Seiten (Strg+H)",
+  "Read mode: only the pages, no bars": "Lesemodus: nur die Seiten, keine Leisten",
+  "Show the bars again (Esc)": "Leisten wieder zeigen (Esc)",
+  "Exit read mode": "Lesemodus beenden",
 };

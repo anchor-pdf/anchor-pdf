@@ -348,6 +348,7 @@ const ICONS = {
   clearform: '<path d="M20 20H9l-5-5a2 2 0 0 1 0-2.8l8-8a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L13 19"/><path d="M8 10l6 6"/>',
   chevup: '<path d="M6 15l6-6 6 6"/>',
   play: '<path d="M7 5v14l12-7z"/>',
+  readmode: '<path d="M3 5.5c3-1.2 6-1 9 1 3-2 6-2.2 9-1V19c-3-1.2-6-1-9 1-3-2-6-2.2-9-1z"/><path d="M12 6.5V20"/>',
   attach: '<path d="M20.5 11.5l-8.6 8.6a5 5 0 01-7.1-7.1l8.6-8.6a3.4 3.4 0 014.8 4.8l-8.6 8.6a1.7 1.7 0 01-2.4-2.4l7.9-7.9"/>',
   background: '<rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M5 9l6-6M5 15L17 3M6 21L19 8M12 21l7-7"/>',
   restrict: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3M9.5 15h5"/>',

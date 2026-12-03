@@ -1751,4 +1751,9 @@ export default {
   "Untitled": "Naamloos",
   "A new blank PDF. Add text, pictures or pages, then download it.": "Een nieuwe lege pdf. Voeg tekst, afbeeldingen of pagina's toe en download hem dan.",
   "Could not make a blank PDF: ": "Kon geen lege pdf maken: ",
+  "Read mode": "Leesmodus",
+  "Read mode: only the pages (Ctrl+H)": "Leesmodus: alleen de pagina's (Ctrl+H)",
+  "Read mode: only the pages, no bars": "Leesmodus: alleen de pagina's, geen balken",
+  "Show the bars again (Esc)": "Toon de balken weer (Esc)",
+  "Exit read mode": "Leesmodus sluiten",
 };

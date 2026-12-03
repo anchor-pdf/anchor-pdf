@@ -1645,4 +1645,9 @@ export default {
   "Untitled": "Sem título",
   "A new blank PDF. Add text, pictures or pages, then download it.": "Um novo PDF em branco. Acrescente texto, imagens ou páginas e depois transfira-o.",
   "Could not make a blank PDF: ": "Não foi possível criar um PDF em branco: ",
+  "Read mode": "Modo de leitura",
+  "Read mode: only the pages (Ctrl+H)": "Modo de leitura: só as páginas (Ctrl+H)",
+  "Read mode: only the pages, no bars": "Modo de leitura: só as páginas, sem barras",
+  "Show the bars again (Esc)": "Mostrar de novo as barras (Esc)",
+  "Exit read mode": "Sair do modo de leitura",
 };

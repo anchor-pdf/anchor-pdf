@@ -1644,4 +1644,9 @@ export default {
   "Untitled": "Fără titlu",
   "A new blank PDF. Add text, pictures or pages, then download it.": "Un PDF gol nou. Adăugați text, imagini sau pagini, apoi descărcați-l.",
   "Could not make a blank PDF: ": "Nu s-a putut crea un PDF gol: ",
+  "Read mode": "Mod citire",
+  "Read mode: only the pages (Ctrl+H)": "Mod citire: doar paginile (Ctrl+H)",
+  "Read mode: only the pages, no bars": "Mod citire: doar paginile, fără bare",
+  "Show the bars again (Esc)": "Arată din nou barele (Esc)",
+  "Exit read mode": "Ieșire din modul citire",
 };

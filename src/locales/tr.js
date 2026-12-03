@@ -1659,4 +1659,9 @@ export default {
   "Untitled": "Adsız",
   "A new blank PDF. Add text, pictures or pages, then download it.": "Yeni boş bir PDF. Metin, resim veya sayfa ekleyin, sonra indirin.",
   "Could not make a blank PDF: ": "Boş PDF oluşturulamadı: ",
+  "Read mode": "Okuma modu",
+  "Read mode: only the pages (Ctrl+H)": "Okuma modu: yalnızca sayfalar (Ctrl+H)",
+  "Read mode: only the pages, no bars": "Okuma modu: yalnızca sayfalar, çubuk yok",
+  "Show the bars again (Esc)": "Çubukları yeniden göster (Esc)",
+  "Exit read mode": "Okuma modundan çık",
 };

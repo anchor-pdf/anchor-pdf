@@ -318,6 +318,7 @@ function commandList() {
     { label: state.singlePage ? t("Pages one below the other") : t("One page at a time"), keys: ["single page", "one page", "page by page", "no scrolling"], icon: "singlepage", when: doc, run: () => setSinglePage(!state.singlePage) },
     { label: t("Cover page: the first page alone, then pairs"), keys: ["cover", "book", "two pages", "facing pages", "spread"], icon: "coverpage", when: doc, run: () => { if (!state.spread) setSpread(true); setCoverPage(!state.coverPage); } },
     { label: state.reverseView ? t("Pages in their own order") : t("Reverse view: last page first"), keys: ["reverse view", "backwards", "last page first", "reverse order"], icon: "reverseview", when: doc, run: () => setReverseView(!state.reverseView) },
+    { label: t("Read mode: only the pages, no bars"), keys: ["read mode", "reading mode", "focus", "bigger", "more room", "hide toolbars", "hide ribbon", "hide bars", "distraction free", "clean view", "ctrl+h"], icon: "readmode", when: doc, run: () => setReadMode(!readModeOn()) },
     { label: t("Page background: a colour or picture behind the pages"), keys: ["background", "page colour", "page color", "paper colour", "backdrop", "letterhead"], icon: "background", when: doc, run: () => RB_EXTRA.background.run() },
     { label: t("Restrict editing: printing, copying, changes"), keys: ["permissions", "restrict", "no printing", "no copying", "prevent editing", "owner password", "security"], icon: "restrict", when: doc, run: () => RB_EXTRA.restrict.run() },
     { label: t("Password on many files"), keys: ["batch encrypt", "encrypt many", "password several files", "protect many", "bulk password"], icon: "lockmany", run: () => RB_EXTRA.protectmany.run() },
@@ -484,6 +485,7 @@ const RB_EXTRA = {
   zoomout: { label: () => t("Zoom out"), icon: "zoomout", run: () => setZoom(state.zoom / 1.2) },
   twopages: { label: () => t("Two pages"), icon: "twopages", run: () => setSpread(!state.spread), on: () => Boolean(state.spread) },
   fullscreen: { label: () => t("Full screen"), icon: "fullscreen", run: () => setReading(true) },
+  readmode: { label: () => t("Read mode"), icon: "readmode", run: () => setReadMode(!readModeOn()) },
   night: { label: () => t("Dark pages"), icon: "nightpage", run: () => setNight(!nightPages()), on: () => nightPages(), always: true },
   find: { label: () => t("Find"), icon: "search", run: () => { setView("edit"); openFind(); } },
   props: { label: () => t("Properties"), icon: "props", run: () => togglePanel("props", propertiesPanel), on: () => panelId() === "props" },
@@ -667,7 +669,7 @@ const RIBBON = () => [
   ]],
   ["view", t("View"), [
     [t("Zoom"), ["fitwidth", "fitpage", ".zoomin", ".zoomout"]],
-    [t("Page display"), ["twopages", "fullscreen", "night", ".onepage", ".cover", ".reverseview"]],
+    [t("Page display"), ["readmode", "twopages", "fullscreen", "night", ".onepage", ".cover", ".reverseview"]],
     [t("Read"), ["textview", "readaloud"]],
     [t("Helpers"), [".loupe", ".rulers", ".wordcount"]],
     [t("Document"), ["find", "props"]],
@@ -767,7 +769,7 @@ function renderRibbon() {
         onclick: () => { if (ribbonCollapsed) ribbonPeek = !(ribbonPeek && ribbonTab === id); ribbonTab = id; renderRibbon(); },
         ondblclick: () => setRibbonCollapsed(!ribbonCollapsed),
         onkeydown: onTabKey,
-      }, label))),
+      }, h("span", { class: "rb-tl", "data-label": label }, label)))),
     h("button", { type: "button", class: "rb-collapse ghost icon", "aria-pressed": String(ribbonCollapsed),
       title: ribbonCollapsed ? t("Keep the ribbon open (Ctrl+F1)") : t("Collapse the ribbon to the tab names (Ctrl+F1)"),
       "aria-label": ribbonCollapsed ? t("Keep the ribbon open") : t("Collapse the ribbon"),
@@ -913,6 +915,7 @@ function textControls(get, set) {
 function renderCtx() {
   const bar = $("#ctxbar");
   const parts = [];
+  let hide = false;
   const sel = state.selection;
   const o = sel ? (state.objects[sel.key] || []).find((x) => x.id === sel.id) : null;
   if (state.view === "organize") {
@@ -992,11 +995,14 @@ function renderCtx() {
     if (state.tool === "highlight") hint = { insert: t("Click between two words where new words should go."), replace: t("Drag across the words to replace, then type the new ones."), underline: t("Drag across the words to underline."), strike: t("Drag across the words to strike out."), squiggly: t("Drag across the words to mark with a wavy line.") }[st.highlight.kind] || hint;
     if (state.tool === "note") hint = { textbox: t("Drag a box on the page, or click, then type."), callout: t("Click the spot the arrow points at, then type. Drag the box to move it.") }[st.note.kind] || hint;
     if (hint) parts.push(h("span", { class: "hint" }, hint));
+    // Reading with Select or Hand: no bar, so the page has the room (the hint is the button's tooltip, Find is Ctrl+F)
+    hide = ["select", "hand"].includes(state.tool);
     parts.push(h("span", { class: "grow" }));
     if (state.tool === "redact") parts.push(h("button", { type: "button", class: "secondary", onclick: () => openFind(true) }, icon("search", 18), t("Find words to redact")));
     else parts.push(h("button", { type: "button", class: "ghost", title: t("Find (Ctrl+F)"), onclick: () => openFind() }, icon("search", 18), t("Find")));
   }
   bar.replaceChildren(...parts);
+  bar.hidden = hide;
 }
 
 /* ======================================================================
@@ -1468,6 +1474,7 @@ function renderStatus() {
     h("button", { type: "button", class: "ghost hide-sm privacy", title: t("Check that nothing leaves your device"), onclick: () => togglePanel("privacy", privacyPanel) }, icon("shield", 16), h("span", { class: "privacy-text" }, t("Files stay on this device"))),
     h("span", { class: "grow" }),
     h("button", { type: "button", class: "ghost icon", id: "btnSpread", title: state.spread ? t("Show one page at a time") : t("Show two pages side by side"), "aria-pressed": String(Boolean(state.spread)), onclick: () => setSpread(!state.spread) }, icon("twopages", 18)),
+    h("button", { type: "button", class: "ghost icon", id: "btnReadMode", title: t("Read mode: only the pages (Ctrl+H)"), "aria-label": t("Read mode"), "aria-keyshortcuts": "Control+H", onclick: () => setReadMode(true) }, icon("readmode", 18)),
     h("button", { type: "button", class: "ghost icon", id: "btnReading", title: t("Full screen reading"), "aria-label": t("Full screen reading"), onclick: () => setReading(true) }, icon("fullscreen", 18)),
     h("span", { class: "sep", "aria-hidden": "true" }),
     h("button", { type: "button", class: "ghost icon", title: t("Zoom out (Ctrl+minus)"), "aria-label": t("Zoom out"), onclick: () => setZoom(state.zoom / 1.2) }, icon("zoomout", 18)),
@@ -1517,6 +1524,53 @@ function setReading(on) {
   }
   const page = state.currentPage;
   requestAnimationFrame(() => requestAnimationFrame(() => { if (state.fit) fitZoom(); scrollToPage(page); renderStatus(); updateReadingBar(); if (on) turnLater(); else clearTimeout(autoTurn); }));
+}
+
+// Read mode (Ctrl+H, as in other PDF apps): only the pages, in the window, with a small bar to zoom and come
+// back. Unlike full screen reading the pages scroll as usual and selecting, copying and shortcuts keep working.
+let modeBar = null;
+let modeIdle = 0;
+const readModeOn = () => app.classList.contains("readmode");
+function wakeModeBar() {
+  if (!modeBar) return;
+  modeBar.classList.remove("idle");
+  clearTimeout(modeIdle);
+  modeIdle = setTimeout(() => { if (modeBar && !modeBar.matches(":hover") && !modeBar.querySelector(":focus-visible")) modeBar.classList.add("idle"); }, 2500);
+}
+function setReadMode(on) {
+  if (on === readModeOn() || (on && !state.pages.length)) return;
+  if (on) {
+    setReading(false);
+    finishEdit();
+    closePopover();
+    closePanel();
+    closeTextView();
+    if (state.view !== "edit") setView("edit");
+    app.classList.add("readmode");
+    const btn = (ic, label, run) => h("button", { type: "button", class: "ghost icon", title: label, "aria-label": label, onclick: run }, icon(ic, 18));
+    modeBar = h("div", { class: "readmode-bar", role: "region", "aria-label": t("Read mode") },
+      btn("zoomout", t("Zoom out"), () => setZoom(state.zoom / 1.2)),
+      h("span", { class: "rm-page" }),
+      btn("zoomin", t("Zoom in"), () => setZoom(state.zoom * 1.2)),
+      btn("fit", t("Fit width"), () => setFit("width")),
+      h("button", { type: "button", class: "ghost", title: t("Show the bars again (Esc)"), onclick: () => setReadMode(false) }, icon("x", 18), t("Exit read mode")));
+    app.append(modeBar);
+    app.addEventListener("pointermove", wakeModeBar);
+    wakeModeBar();
+  } else {
+    app.classList.remove("readmode");
+    app.removeEventListener("pointermove", wakeModeBar);
+    clearTimeout(modeIdle);
+    modeBar?.remove();
+    modeBar = null;
+  }
+  const page = state.currentPage;
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (state.fit) fitZoom(); scrollToPage(page); updateModeBar(); renderStatus(); }));
+  emit("view-options");
+}
+function updateModeBar() {
+  const el = modeBar?.querySelector(".rm-page");
+  if (el) el.textContent = `${state.currentPage + 1} / ${state.pages.length}`;
 }
 
 function updateReadingBar() {
@@ -2190,7 +2244,7 @@ function wireTopbar() {
   $("#btnLook").onclick = () => togglePanel("appearance", appearancePanel);
   $("#welcomeProof").onclick = () => togglePanel("privacy", privacyPanel);
   try { performance.setResourceTimingBufferSize(5000); } catch { /* older browsers keep the default */ }
-  $("#btnCommands").replaceChildren(icon("search", 16), h("span", {}, t("Search tools…")), h("kbd", {}, t("Ctrl K")));
+  $("#btnCommands").replaceChildren(icon("search", 16), h("span", { class: "lbl" }, t("Search tools…")), h("kbd", {}, t("Ctrl K")));
   // the visible words are now the button's name, as screen readers and voice control expect
   $("#btnCommands").removeAttribute("aria-label");
   $("#btnCommands").onclick = openCommandBar;
@@ -2301,6 +2355,8 @@ function wireKeys() {
     if (e.key === "Escape" && ribbonPeek) { e.preventDefault(); ribbonPeek = false; renderRail(); $("#rbtab-" + ribbonTab)?.focus(); return; }
     if (!state.pages.length) return;
     if (e.key === "Escape" && textViewOpen() && !document.querySelector("dialog[open]")) { e.preventDefault(); closeTextView(); return; }
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && k === "h") { e.preventDefault(); setReadMode(!readModeOn()); return; }
+    if (e.key === "Escape" && readModeOn() && !inField && !state.selection && !isEditing() && !document.querySelector("dialog[open]") && $("#menu").hidden) { e.preventDefault(); if (!$("#findbar").hidden) closeFind(); else setReadMode(false); return; }
     if (app.classList.contains("reading")) {
       if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(e.key)) { e.preventDefault(); step(1); }
       else if (["ArrowLeft", "ArrowUp", "PageUp"].includes(e.key)) { e.preventDefault(); step(-1); }
@@ -2343,9 +2399,11 @@ function init() {
   document.documentElement.dataset.ready = "1"; // see app.css: the filled-in parts may show now
 
   on((what, detail) => {
-    if (what === "pages") { renderStatus(); renderDocName(); renderRail(); updateReadingBar(); }
+    if (what === "pages") { renderStatus(); renderDocName(); renderRail(); updateReadingBar(); if (!state.pages.length) setReadMode(false); else updateModeBar(); }
+    if (what === "view" && state.view !== "edit") setReadMode(false);
     if (what === "file-handle" || what === "saved") { renderDocName(); renderSaveButton(); }
     if (what === "current") {
+      updateModeBar();
       if (app.classList.contains("reading")) turnLater(); // a page with a time of its own turns by itself
       const input = $("#statusbar input");
       if (input) input.value = state.currentPage + 1;
