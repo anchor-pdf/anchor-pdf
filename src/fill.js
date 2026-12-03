@@ -9,6 +9,7 @@ import { h, icon, toast, openDialog, clone, uid, clamp, readFile, normalizeImage
 import { thumbs } from "./organize.js";
 import { addImageObject } from "./dialogs.js";
 import { ensureFont } from "./fonts.js";
+import { dateText } from "./numbering.js";
 
 /* ---------- the Fill in tool ---------- */
 
@@ -30,12 +31,7 @@ const put = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.remo
 export const savedName = () => get(NAME_KEY);
 export const savedInitials = () => get(INITIALS_KEY);
 
-export function dateText(fmt = "short", when = new Date()) {
-  const loc = LOCALES[lang] || "en-GB";
-  if (fmt === "iso") return when.toISOString().slice(0, 10);
-  if (fmt === "long") return new Intl.DateTimeFormat(loc, { day: "numeric", month: "long", year: "numeric" }).format(when);
-  return new Intl.DateTimeFormat(loc, { day: "2-digit", month: "2-digit", year: "numeric" }).format(when);
-}
+export { dateText };
 
 // The object(s) a click at `pt` adds, in the viewer's object format (page points, top-left origin).
 // Marks are drawn as lines and shapes, so they stay sharp and keep their colour in the file.

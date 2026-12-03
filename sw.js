@@ -8,7 +8,7 @@ const ASSETS = "anchor-pdf-assets-cc39ff15a3ee";
 const CORE = [
   "./", "index.html", "manifest.webmanifest", "icons/icon-16.png", "icons/icon-32.png", "icons/icon-192.png",
   "src/app.css", "src/theme.js", "src/main.js", "src/state.js", "src/util.js", "src/rpc.js", "src/fonts.js", "src/viewer.js",
-  "src/organize.js", "src/sidebar.js", "src/pagetools.js", "src/fill.js", "src/geom.js", "src/comments.js", "src/print.js", "src/recent.js", "src/compare.js", "src/diff.js", "src/xlsx.js", "src/pptx.js", "src/esign.js", "src/safe.js", "src/commands.js", "src/palette.js", "src/sigcheck.js",
+  "src/organize.js", "src/sidebar.js", "src/pagetools.js", "src/fill.js", "src/geom.js", "src/comments.js", "src/numbering.js", "src/formfields.js", "src/print.js", "src/recent.js", "src/compare.js", "src/diff.js", "src/xlsx.js", "src/pptx.js", "src/esign.js", "src/safe.js", "src/commands.js", "src/palette.js", "src/sigcheck.js",
   "src/einvoice.js",
   "src/typst.js",
   "src/writer.js", "src/i18n.js", "src/locales/nl.js", "src/locales/fr.js", "src/locales/de.js", "src/locales/tr.js", "src/locales/ro.js", "src/locales/es.js", "src/locales/it.js", "src/locales/pl.js", "src/locales/pt.js", "src/pades.js", "src/asn1.js", "src/dialogs.js", "src/export.js", "src/ocr.js", "src/docx.js", "src/engine.js", "src/worker.js",

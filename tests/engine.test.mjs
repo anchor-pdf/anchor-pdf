@@ -368,5 +368,55 @@ check(pngs[0][1] === 0x50, "page to PNG");
   check(engine.info(sd.id).pages.length >= 2 && st.includes("“fifth day”") && st.includes("Is the fifth day right?") && st.includes("1/") , `the summary lists the comments over ${engine.info(sd.id).pages.length} pages, numbered`);
 }
 
+
+// Header and footer in six places, Bates numbers and page labels (1.19)
+{
+  const nav = engine.open(read("nav.pdf"), "nav.pdf");
+  const texts = [0, 1, 2, 3].map((i) => (i === 0 ? null : { "top-left": "Contract", "bottom-right": `ACME00000${i}`, "bottom-center": `Page ${i} of 3` }));
+  const b = await engine.build({ pages: [0, 1, 2, 3].map((i) => ({ src: nav.id, index: i, key: "h" + i })), pageNumbers: { size: 9, margin: 24, texts }, pageLabels: [{ from: 1, style: "r", prefix: "", start: 1 }, { from: 2, style: "D", prefix: "A-", start: 1 }] });
+  save("headerfooter.pdf", b.bytes);
+  const o = engine.open(b.bytes, "hf.pdf");
+  const t0 = engine.text(o.id, [0]), t2 = engine.text(o.id, [2]);
+  check(!t0.includes("ACME") && t2.includes("ACME000002") && t2.includes("Page 2 of 3") && t2.includes("Contract"), "header and footer words land on the pages they belong to");
+  const l2 = engine.lines(o.id, 2);
+  const bates = l2.find((l) => l.text.includes("ACME")), head = l2.find((l) => l.text.includes("Contract"));
+  check(bates.bbox[2] > 595 - 30 && bates.bbox[3] > 842 - 30 && head.bbox[0] < 30 && head.bbox[1] < 30, "bottom right and top left are where they say");
+  check(JSON.stringify(engine.pageLabels(o.id)) === JSON.stringify(["i", "A-1", "A-2", "A-3"]), `page labels: ${engine.pageLabels(o.id).join(", ")}`);
+  check(engine.pageLabels(nav.id).length === 0, "a file without labels has none");
+  // older callers: format and position
+  const old = await engine.build({ pages: [{ src: nav.id, index: 0, key: "o0" }, { src: nav.id, index: 1, key: "o1" }], pageNumbers: { format: "{n} / {total}", position: "top-right", from: 1, start: 1 } });
+  check(engine.text(engine.open(old.bytes, "old.pdf").id, [1]).includes("2 / 2"), "format and position still work");
+}
+
+
+// New form fields (1.19): a file without a form gets one; a file with a form keeps its own fields and names stay unique
+{
+  const objs = [
+    { type: "field", kind: "text", name: "fullname", x: 72, y: 500, w: 200, h: 22, required: true, tip: "Your full name" },
+    { type: "field", kind: "check", name: "Agree", x: 72, y: 600, w: 14, h: 14 },
+    { type: "field", kind: "radio", group: "Size", choice: "Small", x: 72, y: 630, w: 14, h: 14 },
+    { type: "field", kind: "radio", group: "Size", choice: "Large", x: 130, y: 630, w: 14, h: 14, value: true },
+    { type: "field", kind: "choice", name: "Country", options: ["Belgium", "Türkiye"], x: 72, y: 660, w: 160, h: 22 },
+    { type: "field", kind: "date", name: "When", dateFmt: "yyyy-mm-dd", x: 250, y: 660, w: 110, h: 22 },
+    { type: "field", kind: "sign", name: "Signature", x: 72, y: 700, w: 200, h: 50 },
+  ];
+  const plain = engine.open(read("nav.pdf"), "nav.pdf");
+  const a = await engine.build({ pages: [{ src: plain.id, index: 0, key: "n0" }], objects: { n0: objs } });
+  save("fields.pdf", a.bytes);
+  const fa = engine.open(a.bytes, "fields.pdf");
+  const wa = engine.widgets(fa.id, 0);
+  check(wa.map((w) => w.type).join(",") === "text,checkbox,radiobutton,radiobutton,combobox,text,signature", `a file without a form gets every kind of field: ${wa.map((w) => w.type).join(",")}`);
+  check(wa.filter((w) => w.name === "Size").length === 2 && wa.find((w) => w.name === "Size" && w.checked), "two radio buttons in one group, the second chosen");
+  check(engine.info(fa.id).hasForm, "the file now counts as a form");
+  const form = engine.open(read("form.pdf"), "form.pdf");
+  const b = await engine.build({ pages: [{ src: form.id, index: 0, key: "f0" }], objects: { f0: objs.slice(0, 1) } });
+  const wb = engine.widgets(engine.open(b.bytes, "f.pdf").id, 0);
+  check(wb.length === 8 && wb.filter((w) => w.name.startsWith("fullname")).map((w) => w.name).join(",") === "fullname,fullname_2", `a file with a form keeps its fields; a name already taken gets _2 (${wb.map((w) => w.name).join(",")})`);
+  const mu = new mupdf.PDFDocument(a.bytes);
+  const w0 = mu.loadPage(0).getWidgets()[0];
+  check(w0.getObject().get("TU").asString() === "Your full name" && (w0.getFieldFlags() & 2) === 2, "the description and Required are kept");
+  check(mu.loadPage(0).getWidgets()[5].getObject().get("AA").get("F").get("JS").asString().includes('AFDate_FormatEx("yyyy-mm-dd")'), "the date field checks its format");
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
 process.exit(failures ? 1 : 0);

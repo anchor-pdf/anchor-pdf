@@ -4,9 +4,10 @@
 import { t, tn } from "./i18n.js";
 import { state, on, emit, editObjects, findObject, pageByKey, history, images, search, setObjects } from "./state.js";
 import { call } from "./rpc.js";
-import { $, h, uid, clamp, clone, hexToRgb, throttle, debounce, toast, icon, mod } from "./util.js";
+import { $, h, uid, clamp, clone, hexToRgb, throttle, debounce, toast, icon, mod, baseName } from "./util.js";
 import { ensureFont, baselineRatio, cssFamily, fontKey, measure } from "./fonts.js";
 import { cloudSegments, calloutLine, caretBox } from "./geom.js";
+import { textsForPage, dateText } from "./numbering.js";
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const views = new Map(); // page key -> view
@@ -409,6 +410,14 @@ function renderObject(v, o) {
       if (!o.text) el.dataset.placeholder = t("Type here");
       break;
     }
+    case "field": {
+      const el = add(h("div", { class: `obj obj-field f-${o.kind}`, title: fieldTitle(o), style: { left: px(o.x), top: px(o.y), width: px(o.w), height: px(o.h) } }));
+      if (o.kind === "check" || o.kind === "radio") break;
+      el.append(h("span", { class: "f-name" }, o.name));
+      if (o.kind === "choice") el.append(h("span", { class: "f-arrow" }, "▾"));
+      if (o.kind === "date") el.append(h("span", { class: "f-arrow" }, (o.dateFmt || "dd/mm/yyyy").toUpperCase()));
+      break;
+    }
     case "cloud": {
       const { mk } = pageSvg(v, o);
       const segs = cloudSegments(o.x, o.y, o.w, o.h);
@@ -458,6 +467,9 @@ function renderObject(v, o) {
       break;
   }
 }
+
+export const FIELD_NAMES = () => ({ text: t("Text field"), check: t("Check box"), radio: t("Radio button"), choice: t("Dropdown list"), date: t("Date field"), sign: t("Signature field") });
+const fieldTitle = (o) => `${FIELD_NAMES()[o.kind] || t("Form field")}: ${o.kind === "radio" ? `${o.group} = ${o.choice}` : o.name}`;
 
 // An SVG as big as the page, for line-like objects; mk() adds a part that can be grabbed by its line.
 function pageSvg(v, o) {
@@ -526,20 +538,18 @@ function drawExtras(v) {
   }
   const idx = state.pages.indexOf(v.page);
   const pn = state.settings.pageNumbers;
-  if (pn && idx + 1 >= (pn.from || 1)) {
-    const total = state.pages.length;
-    const first = Math.max(1, pn.from || 1);
-    const n = (pn.start || 1) + (idx - (first - 1));
-    const shown = total - (first - 1) + (pn.start || 1) - 1;
-    const label = (pn.format || "{n}").replace(/\{n\}/g, n).replace(/\{total\}/g, shown);
+  const texts = pn ? textsForPage(pn, idx, state.pages.length, { date: dateText(pn.dateFmt || "short"), file: baseName(state.fileName || "") }) : null;
+  if (texts) {
     const size = pn.size || 10, m = pn.margin ?? 28;
     ensureFont("sans");
-    const tw = measure("sans", size, label);
-    const [vert, hor] = (pn.position || "bottom-center").split("-");
-    const x = hor === "left" ? m : hor === "right" ? v.page.w - m - tw : (v.page.w - tw) / 2;
-    const base = vert === "top" ? m + size * 0.8 : v.page.h - m;
-    const top = base - baselineRatio("sans") * size;
-    v.extras.append(h("div", { class: "preview-pn", style: { left: px(x), top: px(top), fontSize: px(size), fontFamily: cssFamily("sans"), color: pn.color || "#000" } }, label));
+    for (const [slot, label] of Object.entries(texts)) {
+      const tw = measure("sans", size, label);
+      const [vert, hor] = slot.split("-");
+      const x = hor === "left" ? m : hor === "right" ? v.page.w - m - tw : (v.page.w - tw) / 2;
+      const base = vert === "top" ? m + size * 0.8 : v.page.h - m;
+      const top = base - baselineRatio("sans") * size;
+      v.extras.append(h("div", { class: "preview-pn", "data-slot": slot, style: { left: px(x), top: px(top), fontSize: px(size), fontFamily: cssFamily("sans"), color: pn.color || "#000" } }, label));
+    }
   }
   const wm = state.settings.watermark;
   if (wm && wm.text) {
@@ -584,7 +594,7 @@ function objectBox(v, o) {
     }
     case "image":
       return rotatedBox(o.x, o.y, o.w, o.h, o.angle);
-    case "rect": case "ellipse": case "whiteout": case "textbox": case "cloud":
+    case "rect": case "ellipse": case "whiteout": case "textbox": case "cloud": case "field":
       return [o.x, o.y, o.x + o.w, o.y + o.h];
     case "caret": {
       const b = caretBox(o.x, o.top, o.bottom);
@@ -632,7 +642,7 @@ function drawSelection(v) {
   if (!o) return;
   const b = objectBox(v, o);
   const box = h("div", { class: "selbox", style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]) } });
-  const resizable = ["image", "rect", "ellipse", "whiteout", "textbox", "cloud"].includes(o.type) || (o.type === "redact" && !o.quads);
+  const resizable = ["image", "rect", "ellipse", "whiteout", "textbox", "cloud", "field"].includes(o.type) || (o.type === "redact" && !o.quads);
   if (resizable && !o.angle) for (const c of ["nw", "ne", "sw", "se"]) box.append(h("div", { class: "hd " + c, "data-handle": c }));
   v.sel.append(box);
   if (o.type === "textbox" && o.callout) {
@@ -711,7 +721,7 @@ function onPointerDown(e) {
   const hitId = e.target.closest("[data-id]")?.dataset.id;
   const hitObj = hitId ? findObject(v.key, hitId) : null;
   // The Comment tool picks up comments it lands on; Insert text opens the insertion it lands on.
-  const commentHit = hitObj && ((state.tool === "note" && ["note", "textbox", "caret"].includes(hitObj.type)) || (state.tool === "highlight" && hitObj.type === "caret"));
+  const commentHit = hitObj && ((state.tool === "note" && ["note", "textbox", "caret"].includes(hitObj.type)) || (state.tool === "highlight" && hitObj.type === "caret") || (state.tool === "fields" && hitObj.type === "field"));
   if (hitId && (OBJECT_TOOLS.has(state.tool) || commentHit)) {
     e.preventDefault();
     const o = hitObj;
@@ -753,6 +763,7 @@ function onPointerDown(e) {
       return addNote(v, pt);
     }
     case "fill": e.preventDefault(); emit("fill-click", { key: v.key, pt }); return;
+    case "fields": e.preventDefault(); return drawField(v, e, pt);
     case "sign": emit("need-signature"); return;
     case "image": emit("need-image"); return;
     default: return;
@@ -1267,6 +1278,54 @@ export function flashRect(key, b) {
   setTimeout(() => el.remove(), 1600);
 }
 
+/* ---------- new form fields ---------- */
+
+const FIELD_SIZE = { text: [180, 22], check: [14, 14], radio: [14, 14], choice: [160, 22], date: [110, 22], sign: [200, 50] };
+const FIELD_PREFIX = { text: "Text", check: "Check", radio: "Choice", choice: "Dropdown", date: "Date", sign: "Signature" };
+
+// The next free name for a kind of field (Text1, Text2 …), among the fields added here.
+export function nextFieldName(kind) {
+  const used = new Set(Object.values(state.objects).flat().filter((o) => o.type === "field").map((o) => o.name));
+  let k = 1;
+  while (used.has(FIELD_PREFIX[kind] + k)) k++;
+  return FIELD_PREFIX[kind] + k;
+}
+
+// A radio button joins the group of the last one placed, with the next choice (Choice1, Choice2 …).
+function radioPlace() {
+  const all = Object.values(state.objects).flat().filter((o) => o.type === "field" && o.kind === "radio");
+  const last = all[all.length - 1];
+  const group = state.style.field.group || last?.group || "Group1";
+  const taken = new Set(all.filter((o) => o.group === group).map((o) => o.choice));
+  let k = 1;
+  while (taken.has("Choice" + k)) k++;
+  return { group, choice: "Choice" + k };
+}
+
+// Drag a box for the field, or click for its usual size.
+function drawField(v, e, start) {
+  const kind = state.style.field.kind;
+  const box = h("div", { class: "drag-box" });
+  v.extras.append(box);
+  const rect = (pt) => [Math.min(start[0], pt[0]), Math.min(start[1], pt[1]), Math.abs(pt[0] - start[0]), Math.abs(pt[1] - start[1])];
+  track(v, e, (pt) => {
+    const [x, y, w, ht] = rect(pt);
+    Object.assign(box.style, { left: px(x), top: px(y), width: px(w), height: px(ht) });
+  }, (pt, moved) => {
+    box.remove();
+    let [x, y, w, ht] = rect(pt);
+    const [dw, dh] = FIELD_SIZE[kind];
+    if (!moved || w < 8 || ht < 8) { w = dw; ht = dh; x = start[0] - (kind === "check" || kind === "radio" ? dw / 2 : 0); y = start[1] - dh / 2; }
+    x = clamp(x, 0, Math.max(0, v.page.w - w)); y = clamp(y, 0, Math.max(0, v.page.h - ht));
+    const o = { id: newId(), type: "field", kind, x, y, w, h: ht, name: kind === "radio" ? "" : nextFieldName(kind), required: false };
+    if (kind === "radio") Object.assign(o, radioPlace());
+    if (kind === "choice") o.options = [t("Option 1"), t("Option 2"), t("Option 3")];
+    if (kind === "date") o.dateFmt = state.style.field.dateFmt || "dd/mm/yyyy";
+    editObjects(v.key, t("Add form field"), (l) => l.push(o));
+    select(v.key, o.id);
+  });
+}
+
 /* ---------- text boxes and callouts ---------- */
 
 const boxStyle = () => state.style.textbox;
@@ -1425,10 +1484,12 @@ function drawLinks(v) {
       a.title = l.uri;
     } else {
       a.href = "#";
-      a.addEventListener("pointerenter", () => {
+      const name = () => {
         const i = state.pages.findIndex((p) => p.src === v.page.src && p.index === l.page);
-        a.title = i >= 0 ? t("Go to page {0}", { "0": i + 1 }) : t("That page is not in this document any more");
-      });
+        return i >= 0 ? t("Go to page {0}", { "0": i + 1 }) : t("That page is not in this document any more");
+      };
+      a.setAttribute("aria-label", name()); // screen readers and keyboard users get the name too
+      a.addEventListener("pointerenter", () => { a.title = name(); a.setAttribute("aria-label", a.title); });
       a.addEventListener("click", (e) => {
         e.preventDefault();
         const i = state.pages.findIndex((p) => p.src === v.page.src && p.index === l.page);

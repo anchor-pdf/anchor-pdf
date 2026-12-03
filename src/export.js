@@ -2,9 +2,10 @@
 // Turns what you see on screen into instructions for the engine, then builds the file.
 import { state } from "./state.js";
 import { call } from "./rpc.js";
-import { hexToRgb } from "./util.js";
+import { hexToRgb, baseName } from "./util.js";
 import { ensureFont, baselineRatio, fontKey } from "./fonts.js";
 import { calloutLine } from "./geom.js";
+import { textsForPage, dateText } from "./numbering.js";
 
 // The name written on new comments (other apps show it as the author); empty: "Anchor PDF".
 const AUTHOR_KEY = "anchor-pdf:comment-author";
@@ -78,6 +79,10 @@ async function pageObjects(list) {
       case "cloud":
         out.push({ type: "cloud", x: o.x, y: o.y, w: o.w, h: o.h, stroke: o.stroke ? hexToRgb(o.stroke) : null, fill: o.fill ? hexToRgb(o.fill) : null, lineWidth: o.lineWidth });
         break;
+      case "field":
+        out.push({ type: "field", kind: o.kind, name: o.name, group: o.group, choice: o.choice, x: o.x, y: o.y, w: o.w, h: o.h, required: Boolean(o.required), readonly: Boolean(o.readonly),
+          multiline: Boolean(o.multiline), size: o.size || 0, maxLen: o.maxLen || 0, options: o.options || [], editable: Boolean(o.editable), value: o.value || "", tip: o.tip || "", dateFmt: o.dateFmt });
+        break;
       case "delannot":
         out.push({ type: "delannot", i: o.i });
         break;
@@ -104,7 +109,13 @@ export async function buildSpec(opts = {}, pages = state.pages, doc = state) {
   };
   if (opts.clean) spec.clean = opts.clean;
   if (opts.includeSettings !== false) {
-    if (s.pageNumbers) spec.pageNumbers = { ...s.pageNumbers, color: hexToRgb(s.pageNumbers.color || "#000000") };
+    if (s.pageNumbers) {
+      const pn = s.pageNumbers;
+      const ctx = { date: dateText(pn.dateFmt || "short"), file: baseName(doc.fileName || "") };
+      spec.pageNumbers = { size: pn.size, margin: pn.margin, font: pn.font, color: hexToRgb(pn.color || "#000000"), texts: pages.map((p, i) => textsForPage(pn, i, pages.length, ctx)) };
+    }
+    // page labels belong to the whole document: not to a part of it (Split)
+    if (s.pageLabels?.length && pages.length === doc.pages.length) spec.pageLabels = s.pageLabels;
     if (s.watermark?.text) spec.watermark = { ...s.watermark, color: hexToRgb(s.watermark.color || "#cc1a1a") };
     if (s.security && (s.security.userPassword || s.security.ownerPassword)) spec.security = { ...s.security };
     if (s.metadata) spec.metadata = s.metadata;

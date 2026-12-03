@@ -20,6 +20,8 @@ export const state = {
     // the Comment tool: a sticky note, a text box or a callout
     note: { kind: "note" },
     textbox: { color: "#d32f2f", fill: "", size: 12, border: 1 },
+    // new form fields: text | check | radio | choice | date | sign
+    field: { kind: "text", group: "", dateFmt: "dd/mm/yyyy" },
     fill: { kind: "check", size: 14, color: "#111111", dateFmt: "short" },
   },
   selection: null, // { key, id }

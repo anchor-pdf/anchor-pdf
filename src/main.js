@@ -4,13 +4,15 @@ import { t, tn, tp, ts, translatePage, LANGS, chosenLang, setLang } from "./i18n
 import { state, on, emit, history, newKey, setPages, pageByKey, search, setObjects, editObjects } from "./state.js";
 import { call, startWorker } from "./rpc.js";
 import { $, $$, h, icon, toast, readFile, kindOf, jpegOrientation, normalizeImage, clamp, clone, uid, mod, baseName, debounce, openDialog, popupMenu, panelId, closePanel, saveFile, isMac } from "./util.js";
-import { initViewer, setZoom, fitZoom, setSpread, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages, setHideComments, MARK_NAMES, editTextbox, openComment } from "./viewer.js";
+import { initViewer, setZoom, fitZoom, setSpread, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages, setHideComments, MARK_NAMES, editTextbox, openComment, FIELD_NAMES } from "./viewer.js";
 import { commentsPanel, makeSummary } from "./comments.js";
+import { labelFor } from "./numbering.js";
+import { FIELD_KINDS, FIELD_ICONS, DATE_FORMATS, fieldQuick, fieldPanel, fieldCount } from "./formfields.js";
 import { openCommands, commandsOpen } from "./commands.js";
 import { initOrganizer, render as renderOrganizer, thumbs, compactRanges } from "./organize.js";
 import { FAMILIES, ensureFont } from "./fonts.js";
 import {
-  busy, downloadDialog, askPassword, signatureDialog, pickImage, pageNumbersDialog, watermarkDialog, protectDialog,
+  busy, downloadDialog, askPassword, signatureDialog, pickImage, pageNumbersDialog, pageLabelsDialog, watermarkDialog, protectDialog,
   compressDialog, convertDialog, splitDialog, aboutDialog, redactSearchConfirm, propertiesPanel, viewerHelpPanel, defaultAppGuide, SOURCE_URL, feedbackUrl, BUILD, SOURCE_OF_BUILD, APP_VERSION,
   quickSave, canPickFiles,
 } from "./dialogs.js";
@@ -61,6 +63,7 @@ const TOOLS = [
   { group: t("Sign") },
   { id: "sign", label: t("Sign"), short: ts("Sign"), icon: "sign", action: () => togglePanel("sign", signatureDialog), on: () => panelId() === "sign" },
   { id: "fill", label: t("Fill in"), short: ts("Fill in"), icon: "fillin", hint: t("Click on the page to place a check mark, cross, dot, line, box, today's date, your name or initials.") },
+  { id: "fields", label: t("Form fields"), short: ts("Form fields"), icon: "formfield", side: false, hint: t("Drag a box for a field, or click. Then give it a name in the bar above the page.") },
   { id: "stamp", label: t("Stamp"), short: ts("Stamp"), icon: "stamp", side: false, hint: t("Approved, Paid, Received… or your own stamp"), action: () => togglePanel("stamp", stampDialog), on: () => panelId() === "stamp" },
   { id: "esign", label: "eID", hint: t("Sign with your eID card: a legally valid digital signature (Web eID)"), icon: "idcard", action: () => togglePanel("esign", () => esignDialog({ openSigned: (file, handle) => openFiles([file], { handle, newTab: true }) })), on: () => panelId() === "esign" },
   { group: t("Protect") },
@@ -290,6 +293,8 @@ function commandList() {
     ...["underline", "strike", "squiggly", "replace", "insert"].map((k) => ({ label: MARK_NAMES()[k], keys: { underline: ["underline", "mark text"], strike: ["strike out", "strikethrough", "cross out", "delete text"], squiggly: ["squiggly", "wavy line", "squiggle"], replace: ["replace text", "correction", "change words", "proofread"], insert: ["insert text", "caret", "add words", "proofread"] }[k], icon: k, when: doc, run: () => RB_EXTRA[k].run() })),
     tool("note", t("Comment"), ["note", "sticky note", "annotation", "remark", "annotate"]),
     { label: t("Text box"), keys: ["text box", "free text", "typewriter", "comment box", "frame"], icon: "textbox", when: doc, run: () => RB_EXTRA.textbox.run() },
+    tool("fields", t("Make a fillable form: form fields"), ["form", "fillable", "form field", "create form", "prepare form", "acroform", "interactive form"], "formfield"),
+    ...FIELD_KINDS.map((k) => ({ label: FIELD_NAMES()[k], keys: { text: ["text field", "input field"], check: ["check box", "checkbox", "tick box"], radio: ["radio button", "option button"], choice: ["dropdown", "drop-down", "combo box", "list"], date: ["date field", "calendar"], sign: ["signature field", "sign here"] }[k], icon: FIELD_ICONS[k], when: doc, run: () => RB_EXTRA["f" + k].run() })),
     { label: t("Callout"), keys: ["callout", "call-out", "arrow with text", "label", "pointer"], icon: "callout", when: doc, run: () => RB_EXTRA.callout.run() },
     { label: t("Cloud"), keys: ["cloud", "revision cloud", "cloudy border"], icon: "cloud", when: doc, run: () => RB_EXTRA.cloud.run() },
     { label: t("Comments: list, jump to, delete"), keys: ["comments", "annotations", "review", "comment list", "notes list", "markup list"], icon: "comments", when: doc, run: openComments },
@@ -306,7 +311,10 @@ function commandList() {
     tool("personal", t("Personal data: IBAN, national number, e-mail, phone"), ["gdpr", "privacy", "iban", "national number", "rijksregisternummer", "card number", "email", "phone", "anonymize", "anonymise"], "user"),
     { label: t("Check before you send: everything at once, then a clean copy"), keys: ["safe to send", "privacy", "check", "clean copy", "sanitize"], icon: "shield", when: doc, run: () => togglePanel("safe", () => safeDialog(safeHooks())) },
     tool("pages", t("Organize pages"), ["reorder", "rotate", "delete page", "remove page", "move pages", "sort pages", "arrange"]),
-    tool("numbers", t("Page numbers"), ["number", "pagination", "footer", "numbering", "bates"]),
+    tool("numbers", t("Page numbers"), ["number", "pagination", "numbering"]),
+    { label: t("Header & footer"), keys: ["header", "footer", "running head", "file name on every page", "date on every page", "page x of y"], icon: "headerfooter", when: doc, run: () => RB_EXTRA.headerfooter.run() },
+    { label: t("Bates numbering"), keys: ["bates", "bates stamp", "legal numbering", "exhibit numbers", "document numbers", "discovery"], icon: "bates", when: doc, run: () => RB_EXTRA.bates.run() },
+    { label: t("Page labels: i, ii, iii, then 1, 2, 3"), keys: ["page labels", "roman numerals", "logical page numbers", "front matter", "number pages"], icon: "labels", when: doc, run: () => RB_EXTRA.labels.run() },
     tool("watermark", t("Watermark"), ["stamp", "draft", "confidential", "copy", "background text"]),
     tool("compress", t("Compress"), ["shrink", "smaller", "reduce", "file size", "e-mail", "email", "optimize", "optimise"]),
     tool("ocr", t("Make searchable (OCR)"), ["scan", "recognize text", "recognise text", "text recognition", "searchable", "scanned"]),
@@ -467,6 +475,16 @@ const RB_EXTRA = {
   einvoice: { label: () => t("E-invoice to PDF"), icon: "invoice", run: () => chooseFiles({ einvoice: true, newTab: state.pages.length > 0 }), always: true },
   safe: { label: () => t("Check before you send"), icon: "shield", run: () => togglePanel("safe", () => safeDialog(safeHooks())), on: () => panelId() === "safe" },
   signatures: { label: () => t("Signatures"), icon: "certificate", run: () => togglePanel("signatures", signaturesPanel), enabled: () => signedNow(), on: () => panelId() === "signatures" },
+  headerfooter: { label: () => t("Header & footer"), icon: "headerfooter", run: () => pageNumbersDialog({ mode: "slots" }), on: () => panelId() === "numbers" && state.settings.pageNumbers?.mode === "slots" },
+  bates: { label: () => t("Bates numbering"), icon: "bates", run: () => pageNumbersDialog({ bates: true }) },
+  labels: { label: () => t("Page labels"), icon: "labels", run: () => togglePanel("labels", pageLabelsDialog), on: () => panelId() === "labels" || Boolean(state.settings.pageLabels?.length) },
+  ftext: fieldKind("text"),
+  fcheck: fieldKind("check"),
+  fradio: fieldKind("radio"),
+  fchoice: fieldKind("choice"),
+  fdate: fieldKind("date"),
+  fsign: fieldKind("sign"),
+  tryform: { label: () => t("Try the form"), icon: "open", run: () => tryForm(), enabled: () => fieldCount() > 0 },
   underline: markKind("underline"),
   strike: markKind("strike"),
   squiggly: markKind("squiggly"),
@@ -484,11 +502,28 @@ const RB_EXTRA = {
 function markKind(kind) {
   return { label: () => MARK_NAMES()[kind], icon: kind, run: () => { state.style.highlight.kind = kind; activateTool(toolById("highlight")); renderCtx(); renderRail(); }, on: () => state.tool === "highlight" && state.view === "edit" && state.style.highlight.kind === kind };
 }
+function fieldKind(kind) {
+  return { label: () => FIELD_NAMES()[kind], icon: FIELD_ICONS[kind], run: () => { state.style.field.kind = kind; activateTool(toolById("fields")); renderCtx(); renderRail(); }, on: () => state.tool === "fields" && state.view === "edit" && state.style.field.kind === kind };
+}
+// The form as it will be: a new tab with the file, its fields ready to fill in.
+async function tryForm() {
+  let bytes;
+  try {
+    busy(t("Making the form…"));
+    ({ bytes } = await buildPdf({}));
+  } catch (err) {
+    return toast(t("Could not make the form: ") + err.message, "error");
+  } finally {
+    busy(false);
+  }
+  await openFiles([new File([bytes], `${baseName(state.fileName || "form")} - ${t("form")}.pdf`, { type: "application/pdf" })], { newTab: true });
+  setTool("select"); // to fill the fields in
+}
 function noteKind(kind, label) {
   return { label, icon: kind, run: () => { state.style.note.kind = kind; activateTool(toolById("note")); renderCtx(); renderRail(); }, on: () => state.tool === "note" && state.view === "edit" && state.style.note.kind === kind };
 }
 // In the ribbon, the Highlight, Comment and Shapes buttons stand for their first kind; the others have buttons of their own.
-const RB_FIRST_KIND = { highlight: () => [state.style.highlight, "highlight"], note: () => [state.style.note, "note"] };
+const RB_FIRST_KIND = { highlight: () => [state.style.highlight, "highlight"], note: () => [state.style.note, "note"], fields: () => [state.style.field, "text"] };
 function ribbonPressed(tool) {
   if (state.tool !== tool.id || state.view !== "edit") return false;
   if (RB_FIRST_KIND[tool.id]) { const [st, first] = RB_FIRST_KIND[tool.id](); return st.kind === first; }
@@ -534,6 +569,7 @@ const RIBBON = () => [
     [t("Fill in"), ["fill", "text", ".clearform"]],
     [t("Sign"), ["sign", "esign"]],
     [t("Stamp"), ["stamp"]],
+    [t("Make a form"), ["fields", ".ftext", ".fcheck", ".fradio", ".fchoice", ".fdate", ".fsign"]],
     [t("Check"), ["signatures"]],
   ]],
   ["protect", t("Protect"), [
@@ -544,7 +580,7 @@ const RIBBON = () => [
   ["pages", t("Pages"), [
     [t("Organize"), ["pages", ".rotl", ".rotr", ".duplicate", ".reverse", ".interleave"]],
     [t("Insert"), [".blankpage", ".addfiles"]],
-    [t("Change"), ["crop", "numbers", "watermark"]],
+    [t("Change"), ["crop", "numbers", "watermark", ".headerfooter", ".bates", ".labels"]],
     [t("Split"), [".extractpage", ".split"]],
   ]],
   ["convert", t("Convert"), [
@@ -802,7 +838,7 @@ function renderCtx() {
   if (state.view === "organize") {
     parts.push(h("span", { class: "hint" }, t("Drag pages to reorder them. Select pages with click, Ctrl+click or Shift+click.")));
   } else if (o) {
-    const names = { text: t("Text"), edittext: t("Edited text"), image: t("Picture"), rect: t("Rectangle"), ellipse: t("Ellipse"), line: t("Line"), ink: t("Drawing"), whiteout: "White-out", redact: t("Redaction"), highlight: MARK_NAMES()[o.style || "highlight"], note: t("Comment"), caret: MARK_NAMES().insert, textbox: o.callout ? t("Callout") : t("Text box"), cloud: t("Cloud") };
+    const names = { field: FIELD_NAMES()[o.kind], text: t("Text"), edittext: t("Edited text"), image: t("Picture"), rect: t("Rectangle"), ellipse: t("Ellipse"), line: t("Line"), ink: t("Drawing"), whiteout: "White-out", redact: t("Redaction"), highlight: MARK_NAMES()[o.style || "highlight"], note: t("Comment"), caret: MARK_NAMES().insert, textbox: o.callout ? t("Callout") : t("Text box"), cloud: t("Cloud") };
     parts.push(h("strong", {}, names[o.type] || t("Item")));
     if (o.type === "text" || o.type === "edittext") {
       parts.push(...textControls(() => o, (patch) => { updateSelected(t("Change text style"), (x) => Object.assign(x, patch)); renderCtx(); }));
@@ -811,6 +847,10 @@ function renderCtx() {
     if (o.type === "textbox") {
       parts.push(...boxControls(() => o, (patch) => { updateSelected(t("Change text box"), (x) => Object.assign(x, patch)); renderCtx(); }));
       parts.push(h("button", { type: "button", class: "secondary", onclick: () => editTextbox(sel.key, o) }, t("Edit")));
+    }
+    if (o.type === "field") {
+      parts.push(fieldQuick(sel.key, o));
+      parts.push(h("button", { type: "button", class: "secondary", onclick: () => fieldPanel(sel.key, o.id) }, icon("props", 18), t("Properties…")));
     }
     if (o.type === "caret") {
       parts.push(swatches(COLORS, o.color, (c) => { updateSelected(t("Change colour"), (x) => (x.color = c)); renderCtx(); }));
@@ -855,6 +895,11 @@ function renderCtx() {
       parts.push(seg(["highlight", "underline", "strike", "squiggly", "replace", "insert"].map((k) => [k, MARK_NAMES()[k], k]), hs.kind, (k) => { hs.kind = k; renderCtx(); renderRail(); }, t("Kind of mark")));
       if (hs.kind === "highlight") parts.push(swatches(HL_COLORS, hs.color, (c) => { hs.color = c; renderCtx(); }));
       else parts.push(swatches(COLORS, hs.colors[hs.kind], (c) => { hs.colors[hs.kind] = c; renderCtx(); }));
+    } else if (state.tool === "fields") {
+      const fs = st.field;
+      parts.push(seg(FIELD_KINDS.map((k) => [k, FIELD_NAMES()[k], FIELD_ICONS[k]]), fs.kind, (k) => { fs.kind = k; renderCtx(); renderRail(); }, t("Kind of field")));
+      if (fs.kind === "date") parts.push(h("label", {}, t("Date format"), h("select", { onchange: (e) => (fs.dateFmt = e.target.value) }, DATE_FORMATS.map((f) => h("option", { value: f, selected: f === fs.dateFmt }, f.toUpperCase())))));
+      if (fieldCount()) parts.push(h("button", { type: "button", class: "secondary", onclick: tryForm }, icon("open", 18), t("Try the form")));
     } else if (state.tool === "note") {
       const ns = st.note;
       parts.push(seg([["note", t("Sticky note"), "note"], ["textbox", t("Text box"), "textbox"], ["callout", t("Callout"), "callout"]], ns.kind, (k) => { ns.kind = k; renderCtx(); renderRail(); }, t("Kind of comment")));
@@ -1071,7 +1116,7 @@ function rotateObjects(key, w, ht, delta) {
         if (o.cover) Object.assign(o.cover, rotBox(o.cover.x, o.cover.y, o.cover.w, o.cover.h, w, ht, d));
         break;
       }
-      case "rect": case "ellipse": case "whiteout": case "cloud":
+      case "rect": case "ellipse": case "whiteout": case "cloud": case "field":
         Object.assign(o, rotBox(o.x, o.y, o.w, o.h, w, ht, d));
         break;
       case "textbox": { // the box keeps its shape (its words stay level); its middle and the callout's tip turn
@@ -1297,6 +1342,13 @@ function renderDocName() {
   $("#docHeading").textContent = state.pages.length ? state.fileName || "" : "";
 }
 
+// The page label of the current page, as other PDF readers will show it (when the user set labels).
+function pageLabelNow() {
+  const r = state.settings.pageLabels;
+  const l = r?.length ? labelFor(r, state.currentPage) : "";
+  return l && l !== String(state.currentPage + 1) ? ` (${l})` : "";
+}
+
 function renderStatus() {
   const bar = $("#statusbar");
   const n = state.pages.length;
@@ -1304,7 +1356,7 @@ function renderStatus() {
   input.addEventListener("change", () => scrollToPage(clamp(Number(input.value) - 1, 0, n - 1)));
   const zoomBtn = h("button", { type: "button", class: "ghost zoom-btn", title: t("Zoom options"), "aria-haspopup": "menu", onclick: () => zoomMenu(zoomBtn) }, `${Math.round(state.zoom * 100)}%`);
   bar.replaceChildren(
-    h("span", {}, t("Page ")), input, h("span", {}, " " + t("of {n}", { n })),
+    h("span", {}, t("Page ")), input, h("span", {}, " " + t("of {n}", { n })), h("span", { id: "pageLabel", class: "muted" }, pageLabelNow()),
     h("span", { class: "grow" }),
     h("button", { type: "button", class: "ghost hide-sm privacy", title: t("Check that nothing leaves your device"), onclick: () => togglePanel("privacy", privacyPanel) }, icon("shield", 16), h("span", { class: "privacy-text" }, t("Files stay on this device"))),
     h("span", { class: "grow" }),
@@ -2149,10 +2201,12 @@ function init() {
     if (what === "current") {
       const input = $("#statusbar input");
       if (input) input.value = state.currentPage + 1;
+      if ($("#pageLabel")) $("#pageLabel").textContent = pageLabelNow();
       updateReadingBar();
     }
     if (what === "zoom" || what === "view-options") renderStatus();
     if (what === "hidecomments") renderRail();
+    if (what === "settings-changed") renderStatus();
     if (what === "selection" || what === "editing") renderCtx();
     if (what === "objects" && state.selection?.key === detail) renderCtx();
     if (what === "set-tool") setTool(detail);

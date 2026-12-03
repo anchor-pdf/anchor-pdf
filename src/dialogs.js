@@ -8,6 +8,7 @@ import { buildPdf, buildSpec } from "./export.js";
 import { ensureFont, cssFamily } from "./fonts.js";
 import { startPlacing, scrollToPage } from "./viewer.js";
 import { compactRanges, selectedKeys } from "./organize.js";
+import { SLOTS, batesNumber, labelFor, dateText } from "./numbering.js";
 
 export const APP_VERSION = "1.19.0";
 // where people without a GitHub account can write (help, support, privacy questions)
@@ -440,42 +441,176 @@ export async function pickImage() {
 
 /* ---------- page numbers ---------- */
 
-export function pageNumbersDialog() {
+// Page numbers, or a header and footer: words in any of six places, with the page number, the number of pages,
+// the date, the file name and a Bates number. opts.mode "slots" opens on the header and footer; opts.bates puts
+// a Bates number bottom right when no place has words yet.
+export function pageNumbersDialog(opts = {}) {
   const cur = state.settings.pageNumbers;
-  const s = { position: "bottom-center", format: "{n}", start: 1, from: 1, size: 10, margin: 28, color: "#000000", ...(cur || {}) };
-  const original = cur ? { ...cur } : null;
-  const preview = () => { state.settings.pageNumbers = { ...s }; emit("settings"); };
-  const positions = ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"];
+  const blank = Object.fromEntries(SLOTS.map((k) => [k, ""]));
+  const s = { mode: "simple", position: "bottom-center", format: "{n}", start: 1, from: 1, size: 10, margin: 28, color: "#000000", dateFmt: "short", ...(cur ? structuredClone(cur) : {}) };
+  s.slots = { ...blank, ...(s.slots || {}) };
+  s.bates = { prefix: "", start: 1, digits: 6, suffix: "", ...(s.bates || {}) };
+  const empty = () => !Object.values(s.slots).some(Boolean);
+  if (opts.mode === "slots" || opts.bates) {
+    if (s.mode !== "slots" && empty() && cur) s.slots[s.position] = s.format; // the page number comes along
+    s.mode = "slots";
+  }
+  if (opts.bates && !Object.values(s.slots).some((v) => v.includes("{bates}"))) s.slots["bottom-right"] = (s.slots["bottom-right"] ? s.slots["bottom-right"] + " " : "") + "{bates}";
+  const original = cur ? structuredClone(cur) : null;
+  const preview = () => { state.settings.pageNumbers = structuredClone(s); emit("settings"); };
+  const num = (label, obj, key, min, max) => {
+    const i = h("input", { type: "number", min, max, value: obj[key] });
+    i.addEventListener("input", () => { obj[key] = clamp(Number(i.value) || min, min, max); preview(); example(); });
+    return h("label", {}, label, i);
+  };
+  const POS = { "top-left": t("Top left"), "top-center": t("Top centre"), "top-right": t("Top right"), "bottom-left": t("Bottom left"), "bottom-center": t("Bottom centre"), "bottom-right": t("Bottom right") };
+
+  // the simple page number
   const posGrid = h("div", { class: "seg", style: { display: "grid", gridTemplateColumns: "repeat(3, 1fr)" }, role: "radiogroup", "aria-label": t("Position") },
-    positions.map((p) => h("button", { type: "button", "aria-pressed": String(p === s.position), onclick: (e) => {
+    SLOTS.map((p) => h("button", { type: "button", "aria-pressed": String(p === s.position), onclick: (e) => {
       s.position = p;
       posGrid.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", "false"));
       e.currentTarget.setAttribute("aria-pressed", "true");
       preview();
-    } }, p.replace("-", " ").replace("center", "centre"))));
-  const fmt = h("select", { "aria-label": t("Format") }, [["{n}", "1"], ["{n} / {total}", "1 / 12"], ["Page {n} of {total}", "Page 1 of 12"], ["- {n} -", "- 1 -"], ["{n}.", "1."]].map(([v, l]) => h("option", { value: v, selected: v === s.format }, l)));
-  const num = (label, key, min, max) => {
-    const i = h("input", { type: "number", min, max, value: s[key] });
-    i.addEventListener("input", () => { s[key] = clamp(Number(i.value) || min, min, max); preview(); });
+    } }, POS[p])));
+  const pageOf = t("Page {n} of {total}");
+  const formats = [["{n}", "1"], ["{n} / {total}", "1 / 12"], [pageOf, t("Page {n} of {total}", { n: 1, total: 12 })], ["- {n} -", "- 1 -"], ["{n}.", "1."]];
+  if (!formats.some(([v]) => v === s.format)) formats.push([s.format, s.format.replace(/\{n\}/g, "1").replace(/\{total\}/g, "12")]);
+  const fmt = h("select", { "aria-label": t("Format") }, formats.map(([v, l]) => h("option", { value: v, selected: v === s.format }, l)));
+  fmt.addEventListener("change", () => { s.format = fmt.value; preview(); });
+
+  // the header and the footer
+  let lastSlot = null;
+  const inputs = {};
+  const slotInput = (slot) => {
+    const i = h("input", { type: "text", value: s.slots[slot] || "", "aria-label": POS[slot], spellcheck: "false" });
+    i.addEventListener("input", () => { s.slots[slot] = i.value; preview(); });
+    i.addEventListener("focus", () => { lastSlot = slot; });
+    inputs[slot] = i;
+    return i;
+  };
+  const insert = (tok) => {
+    const slot = lastSlot || "bottom-center";
+    const i = inputs[slot];
+    const a = i.selectionStart ?? i.value.length, b = i.selectionEnd ?? a;
+    i.value = i.value.slice(0, a) + tok + i.value.slice(b);
+    s.slots[slot] = i.value;
+    i.focus();
+    i.setSelectionRange(a + tok.length, a + tok.length);
+    preview();
+  };
+  const TOKENS = [["{n}", t("Page number")], ["{total}", t("Number of pages")], ["{date}", t("Date")], ["{file}", t("File name")], ["{bates}", t("Bates number")]];
+  const ex = h("span", { class: "muted" });
+  const example = () => { ex.textContent = t("Example: {example}", { example: batesNumber(s.bates, 0) }); };
+  example();
+  const text = (label, obj, key) => {
+    const i = h("input", { type: "text", value: obj[key] || "", maxlength: "40" });
+    i.addEventListener("input", () => { obj[key] = i.value; preview(); example(); });
     return h("label", {}, label, i);
   };
-  fmt.addEventListener("change", () => { s.format = fmt.value; preview(); });
+  const dateSel = h("select", { "aria-label": t("Date") }, ["short", "long", "iso"].map((f) => h("option", { value: f, selected: f === s.dateFmt }, dateText(f))));
+  dateSel.addEventListener("change", () => { s.dateFmt = dateSel.value; preview(); });
+
+  const simple = h("div", { class: "options" },
+    posGrid,
+    h("div", { class: "row" }, h("label", {}, t("Format"), fmt), num(t("Size"), s, "size", 5, 40), num(t("Distance from edge"), s, "margin", 4, 120)),
+    h("div", { class: "row" }, num(t("Start counting at"), s, "start", 0, 9999), num(t("First numbered page"), s, "from", 1, state.pages.length)));
+  const slots = h("div", { class: "options" },
+    h("div", { class: "hf-grid" },
+      h("span"), h("span", { class: "muted" }, t("Left")), h("span", { class: "muted" }, t("Centre")), h("span", { class: "muted" }, t("Right")),
+      h("span", { class: "muted" }, t("Header")), slotInput("top-left"), slotInput("top-center"), slotInput("top-right"),
+      h("span", { class: "muted" }, t("Footer")), slotInput("bottom-left"), slotInput("bottom-center"), slotInput("bottom-right")),
+    h("div", { class: "hf-tokens", role: "group", "aria-label": t("Add to the place you clicked") },
+      h("span", { class: "muted" }, t("Add to the place you clicked:")),
+      TOKENS.map(([tok, label]) => h("button", { type: "button", class: "secondary", onmousedown: (e) => e.preventDefault(), onclick: () => insert(tok) }, label))),
+    h("fieldset", { class: "hf-bates" }, h("legend", {}, t("Bates number")),
+      h("div", { class: "row" }, text(t("Prefix"), s.bates, "prefix"), num(t("First number"), s.bates, "start", 0, 999999999), num(t("Digits"), s.bates, "digits", 1, 12), text(t("Suffix"), s.bates, "suffix")),
+      ex),
+    h("div", { class: "row" }, h("label", {}, t("Date"), dateSel), num(t("Size"), s, "size", 5, 40), num(t("Distance from edge"), s, "margin", 4, 120)),
+    h("div", { class: "row" }, num(t("Start counting at"), s, "start", 0, 9999), num(t("First numbered page"), s, "from", 1, state.pages.length)));
+  const title = () => (s.mode === "slots" ? t("Header & footer") : t("Page numbers"));
+  const add = h("button", { type: "button", class: "primary", onclick: () => { done = true; state.dirty = true; close(); emit("settings-changed"); } });
+  const body = h("div", { class: "options" });
+  const modeSeg = h("span", { class: "seg wide", role: "radiogroup", "aria-label": t("What to add") });
+  const show = () => {
+    modeSeg.replaceChildren(...[["simple", t("Page numbers")], ["slots", t("Header & footer")]].map(([m, label]) =>
+      h("button", { type: "button", "aria-pressed": String(s.mode === m), onclick: () => {
+        if (m === "slots" && s.mode !== "slots" && empty()) { s.slots[s.position] = s.format; inputs[s.position].value = s.format; }
+        s.mode = m; show(); preview();
+      } }, label)));
+    body.replaceChildren(h("p", { class: "muted" }, t("You see them on the pages while you change these settings. They are added to the file when you download.")), modeSeg, s.mode === "slots" ? slots : simple);
+    add.textContent = s.mode === "slots" ? t("Add header and footer") : t("Add page numbers");
+    const hd = document.querySelector("#sidepanel h2");
+    if (hd) hd.textContent = title();
+  };
   preview();
   let done = false;
   const { close } = openDialog({
     panel: "numbers",
-    title: t("Page numbers"),
-    body: h("div", { class: "options" },
-      h("p", { class: "muted" }, t("You see them on the pages while you change these settings. They are added to the file when you download.")),
-      posGrid,
-      h("div", { class: "row" }, h("label", {}, t("Format"), fmt), num(t("Size"), "size", 5, 40), num(t("Distance from edge"), "margin", 4, 120)),
-      h("div", { class: "row" }, num(t("Start counting at"), "start", 0, 9999), num(t("First numbered page"), "from", 1, state.pages.length))),
+    title: title(),
+    body,
     actions: [
       cur ? h("button", { type: "button", class: "ghost danger", onclick: () => { state.settings.pageNumbers = null; emit("settings"); done = true; close(); toast(t("Page numbers removed.")); } }, t("Remove")) : null,
       h("button", { type: "button", class: "ghost", onclick: () => close() }, t("Cancel")),
-      h("button", { type: "button", class: "primary", onclick: () => { done = true; state.dirty = true; close(); emit("settings-changed"); } }, t("Add page numbers")),
+      add,
     ].filter(Boolean),
     onClose: () => { if (!done) { state.settings.pageNumbers = original; emit("settings"); } },
+  });
+  show();
+}
+
+// Page labels: the numbers PDF readers show in their page box, such as i to iv for the front pages and then
+// 1, 2, 3. The pages themselves do not change.
+export function pageLabelsDialog() {
+  const n = state.pages.length;
+  const cur = state.settings.pageLabels;
+  let ranges = cur?.length ? structuredClone(cur) : (state.currentPage > 0 ? [{ from: 1, style: "r", prefix: "", start: 1 }, { from: state.currentPage + 1, style: "D", prefix: "", start: 1 }] : [{ from: 1, style: "D", prefix: "", start: 1 }]);
+  const STYLES = [["D", "1, 2, 3"], ["r", "i, ii, iii"], ["R", "I, II, III"], ["a", "a, b, c"], ["A", "A, B, C"], ["", t("No number")]];
+  const list = h("div", { class: "pl-list" });
+  const shown = h("p", { class: "pl-shown" });
+  const had = h("p", { class: "muted" });
+  const sorted = () => [...ranges].sort((a, b) => a.from - b.from);
+  const update = () => {
+    const sample = Array.from({ length: Math.min(n, 12) }, (_, i) => `${i + 1}: ${labelFor(sorted(), i) || "–"}`);
+    shown.textContent = t("Readers will show: {list}", { list: sample.join(" · ") + (n > 12 ? " …" : "") });
+  };
+  const render = () => {
+    list.replaceChildren(...ranges.map((r, k) => {
+      const from = h("input", { type: "number", min: 1, max: n, value: r.from, disabled: k === 0, "aria-label": t("From page") });
+      from.addEventListener("input", () => { r.from = clamp(Number(from.value) || 1, 2, n); update(); });
+      const style = h("select", { "aria-label": t("Numbers") }, STYLES.map(([v, l]) => h("option", { value: v, selected: v === r.style }, l)));
+      style.addEventListener("change", () => { r.style = style.value; update(); });
+      const prefix = h("input", { type: "text", value: r.prefix || "", maxlength: "20", "aria-label": t("Prefix") });
+      prefix.addEventListener("input", () => { r.prefix = prefix.value; update(); });
+      const start = h("input", { type: "number", min: 1, max: 9999, value: r.start || 1, "aria-label": t("Start counting at") });
+      start.addEventListener("input", () => { r.start = clamp(Number(start.value) || 1, 1, 9999); update(); });
+      return h("div", { class: "pl-row" },
+        h("label", {}, t("From page"), from), h("label", {}, t("Numbers"), style), h("label", {}, t("Prefix"), prefix), h("label", {}, t("Start at"), start),
+        k > 0 ? h("button", { type: "button", class: "icon ghost danger", title: t("Remove"), "aria-label": t("Remove"), onclick: () => { ranges.splice(k, 1); render(); } }, icon("trash", 16)) : h("span"));
+    }));
+    update();
+  };
+  const addRange = h("button", { type: "button", class: "secondary", onclick: () => {
+    const last = Math.max(...ranges.map((r) => r.from));
+    if (last >= n) return toast(t("Every page already starts a range."));
+    ranges.push({ from: Math.min(n, Math.max(last + 1, state.currentPage + 1)), style: "D", prefix: "", start: 1 });
+    render();
+  } }, icon("plus", 18), t("Add a range"));
+  const src = state.pages[0]?.src;
+  if (src) call("pageLabels", [src]).then((l) => { if (l.length) had.textContent = t("This file already numbers its pages: {list}", { list: l.slice(0, 8).join(", ") + (l.length > 8 ? " …" : "") }); }).catch(() => {});
+  render();
+  let done = false;
+  const { close } = openDialog({
+    panel: "labels",
+    title: t("Page labels"),
+    body: h("div", { class: "options" },
+      h("p", { class: "muted" }, t("PDF readers show these in their page box instead of 1, 2, 3: for example i to iv for the front pages, then 1, 2, 3. The pages themselves do not change.")),
+      had, list, addRange, shown),
+    actions: [
+      cur?.length ? h("button", { type: "button", class: "ghost danger", onclick: () => { state.settings.pageLabels = null; done = true; close(); emit("settings-changed"); } }, t("Remove")) : null,
+      h("button", { type: "button", class: "ghost", onclick: () => close() }, t("Cancel")),
+      h("button", { type: "button", class: "primary", onclick: () => { state.settings.pageLabels = sorted().map((r, k) => ({ ...r, from: k === 0 ? 1 : r.from })); state.dirty = true; done = true; close(); emit("settings-changed"); toast(t("Page labels are added to the file when you download.")); } }, t("Save labels")),
+    ].filter(Boolean),
   });
 }
 

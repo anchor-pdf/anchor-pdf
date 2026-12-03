@@ -1251,8 +1251,168 @@ export function createEngine(mupdf, host) {
     if (arr.isArray()) for (let k = arr.length - 1; k >= 0; k--) if (arr.get(k).isIndirect() && nums.has(arr.get(k).asIndirect())) arr.delete(k);
   }
 
+  /* ---------- new form fields ---------- */
+
+  // The form of the file, made when it has none, with the two fonts fields use (Helvetica, ZapfDingbats).
+  function ensureAcroForm(doc) {
+    const root = doc.getTrailer().get("Root");
+    let acro = root.get("AcroForm");
+    if (!acro.isDictionary()) { acro = doc.addObject(doc.newDictionary()); root.put("AcroForm", acro); }
+    if (!acro.get("Fields").isArray()) acro.put("Fields", doc.newArray());
+    if (acro.get("DA").isNull()) acro.put("DA", doc.newString("/Helv 0 Tf 0 g"));
+    let dr = acro.get("DR");
+    if (!dr.isDictionary()) { dr = doc.newDictionary(); acro.put("DR", dr); }
+    let fonts = dr.get("Font");
+    if (!fonts.isDictionary()) { fonts = doc.newDictionary(); dr.put("Font", fonts); }
+    if (fonts.get("Helv").isNull()) fonts.put("Helv", doc.addObject({ Type: "Font", Subtype: "Type1", BaseFont: "Helvetica", Encoding: "WinAnsiEncoding" }));
+    if (fonts.get("ZaDb").isNull()) fonts.put("ZaDb", doc.addObject({ Type: "Font", Subtype: "Type1", BaseFont: "ZapfDingbats" }));
+    return acro;
+  }
+
+  // Every full field name the form already has (parent.child).
+  function fieldNames(acro) {
+    const names = new Set();
+    const walk = (arr, prefix) => {
+      if (!arr.isArray()) return;
+      arr.forEach((f) => {
+        const t = f.get("T");
+        const name = t.isString() ? (prefix ? prefix + "." : "") + t.asString() : prefix;
+        if (name) names.add(name);
+        walk(f.get("Kids"), name);
+      });
+    };
+    walk(acro.get("Fields"), "");
+    return names;
+  }
+
+  const FIELD_BORDER = [0.45, 0.47, 0.53];
+  const FIELD_BG = { text: [0.93, 0.95, 1], date: [0.93, 0.95, 1], choice: [0.93, 0.95, 1], check: [1, 1, 1], radio: [1, 1, 1], sign: [1, 0.98, 0.88] };
+  // Date fields use the JavaScript Acrobat and Foxit know, so those apps check the date and offer a calendar.
+  const DATE_JS = { "dd/mm/yyyy": "dd/mm/yyyy", "mm/dd/yyyy": "mm/dd/yyyy", "yyyy-mm-dd": "yyyy-mm-dd", "dd.mm.yyyy": "dd.mm.yyyy" };
+
+  // Adds the new fields of one page: o = { kind: text | check | radio | choice | date | sign, name, x, y, w, h,
+  // required, readonly, multiline, size (0 = fit), options [], value, group, choice, tip, dateFmt }.
+  function addFields(doc, index, list, ctx) {
+    const acro = ensureAcroForm(doc);
+    const fields = acro.get("Fields");
+    ctx.names ??= fieldNames(acro);
+    ctx.groups ??= new Map(); // radio group name -> parent field
+    const unique = (name) => {
+      let n = String(name || "Field").replace(/\./g, "_").trim() || "Field", k = 2;
+      const base = n;
+      while (ctx.names.has(n)) n = `${base}_${k++}`;
+      ctx.names.add(n);
+      return n;
+    };
+    const arr = (vals) => { const a = doc.newArray(); vals.forEach((v) => a.push(v)); return a; };
+    const page = doc.loadPage(index);
+    const made = [];
+    for (const o of list) {
+      const w = page.createAnnotation("Widget");
+      w.setRect([o.x, o.y, o.x + o.w, o.y + o.h]);
+      const d = w.getObject();
+      const mk = doc.newDictionary();
+      mk.put("BC", arr(FIELD_BORDER));
+      mk.put("BG", arr(FIELD_BG[o.kind] || [1, 1, 1]));
+      const bs = doc.newDictionary();
+      bs.put("W", 1);
+      bs.put("S", doc.newName("S"));
+      d.put("BS", bs);
+      let ff = (o.readonly ? 1 : 0) | (o.required ? 2 : 0);
+      const field = o.kind === "radio" ? null : d;
+      if (field) {
+        field.put("T", doc.newString(unique(o.name)));
+        if (o.tip) field.put("TU", doc.newString(o.tip));
+      }
+      const fontSize = Number(o.size) || 0;
+      switch (o.kind) {
+        case "check":
+          d.put("FT", doc.newName("Btn"));
+          d.put("DA", doc.newString("/ZaDb 0 Tf 0 g"));
+          mk.put("CA", doc.newString("4"));
+          d.put("V", doc.newName(o.value ? "Yes" : "Off"));
+          d.put("AS", doc.newName(o.value ? "Yes" : "Off"));
+          break;
+        case "radio": {
+          let parent = ctx.groups.get(o.group);
+          if (!parent) {
+            parent = doc.addObject(doc.newDictionary());
+            parent.put("FT", doc.newName("Btn"));
+            parent.put("Ff", (1 << 15) | (1 << 14) | ff); // radio, no toggle to off
+            parent.put("T", doc.newString(unique(o.group || "Group")));
+            if (o.tip) parent.put("TU", doc.newString(o.tip));
+            parent.put("V", doc.newName("Off"));
+            parent.put("Kids", doc.newArray());
+            fields.push(parent);
+            ctx.groups.set(o.group, parent);
+          }
+          const state = String(o.choice || "Choice").replace(/[^A-Za-z0-9_-]/g, "_") || "Choice";
+          d.put("Parent", parent);
+          d.put("DA", doc.newString("/ZaDb 0 Tf 0 g"));
+          mk.put("CA", doc.newString("l"));
+          const n = doc.newDictionary();
+          n.put(state, doc.addStream("", {}));
+          n.put("Off", doc.addStream("", {}));
+          const ap = doc.newDictionary();
+          ap.put("N", n);
+          d.put("AP", ap);
+          d.put("AS", doc.newName(o.value ? state : "Off"));
+          if (o.value) parent.put("V", doc.newName(state));
+          parent.get("Kids").push(d);
+          ff = 0;
+          break;
+        }
+        case "choice":
+          d.put("FT", doc.newName("Ch"));
+          ff |= 1 << 17; // combo box
+          if (o.editable) ff |= 1 << 18;
+          d.put("DA", doc.newString(`/Helv ${fontSize} Tf 0 g`));
+          d.put("Opt", arr((o.options || []).map((x) => doc.newString(String(x)))));
+          if (o.value) d.put("V", doc.newString(String(o.value)));
+          break;
+        case "sign":
+          d.put("FT", doc.newName("Sig"));
+          break;
+        default: { // text and date
+          d.put("FT", doc.newName("Tx"));
+          if (o.multiline) ff |= 1 << 12;
+          if (o.maxLen > 0) d.put("MaxLen", o.maxLen);
+          d.put("DA", doc.newString(`/Helv ${fontSize} Tf 0 g`));
+          if (o.value) d.put("V", doc.newString(String(o.value)));
+          if (o.kind === "date") {
+            const f = DATE_JS[o.dateFmt] || "dd/mm/yyyy";
+            const js = (code) => { const a = doc.newDictionary(); a.put("S", doc.newName("JavaScript")); a.put("JS", doc.newString(code)); return a; };
+            const aa = doc.newDictionary();
+            aa.put("F", js(`AFDate_FormatEx("${f}");`));
+            aa.put("K", js(`AFDate_KeystrokeEx("${f}");`));
+            d.put("AA", aa);
+          }
+        }
+      }
+      d.put("MK", mk);
+      if (ff && field) field.put("Ff", ff);
+      if (field) fields.push(field);
+      made.push({ o, num: d.asIndirect() });
+    }
+    // the look of each field, made by MuPDF; an empty signature field gets a box with a line to sign on
+    const fresh = doc.loadPage(index);
+    for (const w of fresh.getWidgets()) {
+      const it = made.find((m) => m.num === w.getObject().asIndirect());
+      if (!it) continue;
+      if (it.o.kind === "sign") {
+        const W = it.o.w, H = it.o.h, bg = FIELD_BG.sign;
+        const ops = `q ${rgb(bg)} rg 0 0 ${num(W)} ${num(H)} re f Q q ${rgb(FIELD_BORDER)} RG 1 w 0.5 0.5 ${num(W - 1)} ${num(H - 1)} re S Q q 0.55 0.56 0.6 RG 0.75 w 8 ${num(H * 0.3)} m ${num(W - 8)} ${num(H * 0.3)} l S Q`;
+        const ap = doc.newDictionary();
+        ap.put("N", doc.addStream(ops, { Type: "XObject", Subtype: "Form", BBox: [0, 0, W, H] }));
+        w.getObject().put("AP", ap);
+        continue;
+      }
+      try { w.update(); } catch (e) { host.warn?.("Field look skipped: " + e.message); }
+    }
+  }
+
   // Applies everything the user added to one page of `doc`.
-  async function applyObjects(doc, index, objs) {
+  async function applyObjects(doc, index, objs, ctx = {}) {
     const gone = objs.filter((o) => o.type === "delannot").map((o) => o.i);
     if (gone.length) deleteAnnots(doc.loadPage(index), gone);
     const page = doc.loadPage(index);
@@ -1275,32 +1435,60 @@ export function createEngine(mupdf, host) {
       if (o.type === "freetext") freetext(p3, o);
     }
     p3.update();
+    const fields = objs.filter((o) => o.type === "field");
+    if (fields.length) addFields(doc, index, fields, ctx);
   }
 
   function pageNumberText(fmt, n, total) {
     return fmt.replace(/\{n\}/g, String(n)).replace(/\{total\}/g, String(total));
   }
 
+  // Page numbers, header and footer. spec.texts (from the app): per page, the words of each place
+  // ({ "bottom-right": "ACME000001" }), null for a page without; or, from older callers, format and position.
   async function stampPageNumbers(doc, spec) {
     const total = doc.countPages();
+    const size = spec.size || 10, m = spec.margin ?? 28, font = spec.font || "sans";
     const first = Math.max(1, spec.from || 1);
-    for (let i = first - 1; i < total; i++) {
-      const n = (spec.start || 1) + (i - (first - 1));
-      const shown = spec.countFrom === "all" ? total : total - (first - 1) + (spec.start || 1) - 1;
-      const label = pageNumberText(spec.format || "{n}", n, shown);
+    for (let i = 0; i < total; i++) {
+      let texts = spec.texts ? spec.texts[i] : null;
+      if (!spec.texts && i + 1 >= first) {
+        const n = (spec.start || 1) + (i - (first - 1));
+        const shown = spec.countFrom === "all" ? total : total - (first - 1) + (spec.start || 1) - 1;
+        texts = { [spec.position || "bottom-center"]: pageNumberText(spec.format || "{n}", n, shown) };
+      }
+      if (!texts) continue;
       const page = doc.loadPage(i);
       const b = page.getBounds();
       const W = b[2] - b[0], H = b[3] - b[1];
-      const size = spec.size || 10;
-      const m = spec.margin ?? 28;
-      const tw = await measure(spec.font || "sans", label, size);
-      const [v, hpos] = (spec.position || "bottom-center").split("-");
-      const x = hpos === "left" ? m : hpos === "right" ? W - m - tw : (W - tw) / 2;
-      const y = v === "top" ? m + size * 0.8 : H - m;
       const cb = contentBuilder(doc, page);
-      await drawText(doc, cb, { x, y, size, font: spec.font || "sans", color: spec.color || [0, 0, 0], lines: [label] });
+      for (const [slot, label] of Object.entries(texts)) {
+        if (!label) continue;
+        const tw = await measure(font, label, size);
+        const [v, hpos] = slot.split("-");
+        const x = hpos === "left" ? m : hpos === "right" ? W - m - tw : (W - tw) / 2;
+        const y = v === "top" ? m + size * 0.8 : H - m;
+        await drawText(doc, cb, { x, y, size, font, color: spec.color || [0, 0, 0], lines: [label] });
+      }
       cb.finish();
     }
+  }
+
+  // Page labels: what PDF readers show in their page box (i, ii, iii, then 1, 2, 3). Replaces the file's own.
+  function setPageLabels(doc, ranges) {
+    doc.getTrailer().get("Root").delete("PageLabels");
+    const n = doc.countPages();
+    for (const r of ranges) {
+      if (!(r.from >= 1 && r.from <= n)) continue;
+      doc.setPageLabels(r.from - 1, r.style || "\u0000", r.prefix || "", Math.max(1, r.start || 1));
+    }
+  }
+
+  // The labels a file has now, one per page ("" when it has none).
+  function pageLabels(id) {
+    const { doc } = entry(id);
+    const out = [];
+    for (let i = 0, n = doc.countPages(); i < n; i++) out.push(tryGet(() => doc.loadPage(i).getLabel(), "") || "");
+    return out.every((l, i) => l === "" || l === String(i + 1)) ? [] : out;
   }
 
   async function stampWatermark(doc, spec) {
@@ -2078,13 +2266,15 @@ export function createEngine(mupdf, host) {
       });
       graftForms(out, used);
     }
-    // User edits, page by page
+    // User edits, page by page (ctx: what the pages share, such as the names of new form fields)
+    const ctx = {};
     for (let i = 0; i < spec.pages.length; i++) {
       const objs = spec.objects?.[spec.pages[i].key];
-      if (objs && objs.length) await applyObjects(out, i, objs);
+      if (objs && objs.length) await applyObjects(out, i, objs, ctx);
     }
     if (spec.watermark?.text) await stampWatermark(out, spec.watermark);
     if (spec.pageNumbers) await stampPageNumbers(out, spec.pageNumbers);
+    if (spec.pageLabels) setPageLabels(out, spec.pageLabels);
     if (spec.clean) await cleanDoc(out, spec.clean);
     if (spec.flatten?.forms || spec.flatten?.annots) out.bake(Boolean(spec.flatten.annots), Boolean(spec.flatten.forms));
     if (spec.metadata && !spec.clean?.metadata) {
@@ -2208,7 +2398,7 @@ export function createEngine(mupdf, host) {
   return {
     open, unlock, openImage, blank, close, info: docInfo,
     render, renderPng, lines, words, slidesData, prepareSignature, signatures, signatureData, rangeDigest, selection, search, text, outline, links, props,
-    annots, markedText, caretAt, commentSummary,
+    annots, markedText, caretAt, commentSummary, pageLabels,
     inspect, findPersonal,
     widgets, setWidget, rotate, duplicatePage, cropPage, setCropBox, resetForm, setWidgets,
     registerImage, measure, addTextLayer,
