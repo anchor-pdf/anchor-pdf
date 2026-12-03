@@ -316,6 +316,7 @@ html:not([data-ready]) :is(.top-actions, .how) { visibility: hidden; }
 .swatch { width: 24px; height: 24px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--line); }
 .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
 /* "More colours": a colour wheel that opens the palette */
+.swatch.nofill { background: linear-gradient(135deg, #fff 44%, #d32f2f 44% 56%, #fff 56%); }
 .swatch.more { background: conic-gradient(#ef4444, #eab308, #22c55e, #14b8a6, #3b82f6, #8b5cf6, #ec4899, #ef4444); }
 .palette-pop { position: fixed; z-index: 45; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.2); }
 .pal-grid { display: grid; grid-template-columns: repeat(10, 24px); gap: 4px; }
@@ -403,6 +404,24 @@ textarea.obj-text { background: rgb(255 255 255 / 0.4); border: 0; outline: calc
 .obj-hl { background: var(--hl, #ffd400); mix-blend-mode: multiply; opacity: 0.55; cursor: pointer; }
 .obj-hl.underline { background: transparent; mix-blend-mode: normal; opacity: 1; border-bottom: calc(1.6px) solid var(--hl); }
 .obj-hl.strike { background: linear-gradient(transparent 45%, var(--hl) 45% 58%, transparent 58%); mix-blend-mode: normal; opacity: 1; }
+.obj-hl.replace { background: linear-gradient(transparent 45%, var(--hl) 45% 58%, transparent 58%); mix-blend-mode: normal; opacity: 1; }
+/* a wavy line under the words, as other PDF apps draw Squiggly */
+.obj-hl.squiggly { background: transparent; mix-blend-mode: normal; opacity: 1; }
+.obj-hl.squiggly::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1.5px; height: 3px; background: var(--hl);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='3'%3E%3Cpath d='M0 2.5L1 .5 2 2.5 3 .5 4 2.5' fill='none' stroke='%23000' stroke-width='.9'/%3E%3C/svg%3E") repeat-x 0 0 / 4px 3px;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='3'%3E%3Cpath d='M0 2.5L1 .5 2 2.5 3 .5 4 2.5' fill='none' stroke='%23000' stroke-width='.9'/%3E%3C/svg%3E") repeat-x 0 0 / 4px 3px; }
+.obj-caret { cursor: pointer; }
+/* Text boxes and callouts: the same inner margin and line height as the PDF (MuPDF puts the first baseline
+   0.8 of the size under the top, CSS about 0.95: the words move up by the difference) */
+.obj-tbox { box-sizing: border-box; border-style: solid; overflow: hidden; line-height: 1.2; white-space: pre-wrap; overflow-wrap: break-word; cursor: move; text-align: start; }
+.obj-tbox .tb-text { transform: translateY(-0.146em); }
+.obj-tbox.empty::before { content: attr(data-placeholder); color: #8a9199; }
+textarea.obj-tbox.tb-edit { resize: none; margin: 0; cursor: text; outline: calc(1.5px * var(--inv)) dashed var(--sel); border-radius: 0; min-height: 0; overflow: hidden; }
+.hd.tip { cursor: move; background: var(--sel); }
+#pages.hide-comments .cm { display: none !important; }
+.flash { position: absolute; border-radius: 4px; outline: calc(3px * var(--inv)) solid var(--brand); pointer-events: none; animation: flash 1.6s ease-out forwards; }
+@keyframes flash { 0%, 65% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .flash { animation: none; } }
 .obj-note { width: 20px; height: 20px; border-radius: 4px; background: #ffd400; border: 1px solid #b38f00; display: grid; place-items: center; cursor: pointer; color: #5b4500; }
 .temp-sel { position: absolute; background: rgb(26 115 232 / 0.28); pointer-events: none; }
 .search-hit { position: absolute; background: rgb(255 145 0 / 0.35); outline: 1px solid rgb(255 120 0 / 0.8); pointer-events: none; }
@@ -891,3 +910,22 @@ dialog.writer::backdrop { background: transparent; }
   .wr-tile { height: 32px; }
 }
 
+
+/* ---------- the Comments panel ---------- */
+.cm-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.cm-tools label.check { align-items: center; }
+.cm-name { display: grid; gap: 4px; font-size: calc(13px * var(--text-scale, 1)); color: var(--muted); }
+.cm-name input { color: var(--ink); }
+.cm-list { display: grid; gap: 6px; }
+.cm-page { margin: 8px 0 0; font-size: calc(14px * var(--text-scale, 1)); }
+.cm-page .muted { font-weight: 400; }
+.cm-item { display: flex; align-items: flex-start; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.cm-item.from-file { border-style: dashed; }
+.cm-go { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; justify-content: stretch; justify-items: start; align-items: start; text-align: start; white-space: normal; font-weight: 400; min-height: 0; background: none; border: 0; border-radius: 8px 0 0 8px; padding: 8px 10px; cursor: pointer; }
+.cm-go:hover { background: var(--hover); }
+.cm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: calc(13px * var(--text-scale, 1)); }
+.cm-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.15); }
+.cm-quote { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
+.cm-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cm-reply { padding-left: 10px; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
+.cm-acts { display: flex; flex-direction: column; gap: 2px; padding: 4px; }

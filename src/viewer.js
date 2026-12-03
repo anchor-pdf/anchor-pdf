@@ -6,6 +6,7 @@ import { state, on, emit, editObjects, findObject, pageByKey, history, images, s
 import { call } from "./rpc.js";
 import { $, h, uid, clamp, clone, hexToRgb, throttle, debounce, toast, icon, mod } from "./util.js";
 import { ensureFont, baselineRatio, cssFamily, fontKey, measure } from "./fonts.js";
+import { cloudSegments, calloutLine, caretBox } from "./geom.js";
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const views = new Map(); // page key -> view
@@ -148,13 +149,15 @@ async function pump() {
     const scale = state.zoom * dpr();
     try {
       const src = state.sources.get(best.page.src);
-      const r = await call("render", [best.page.src, best.page.index, scale, { widgets: !src?.hasForm, night: nightPages() }]);
+      const sig = hideSig(best.key);
+      const r = await call("render", [best.page.src, best.page.index, scale, { widgets: !src?.hasForm, night: nightPages(), hide: hiddenAnnots(best.key), annots: !state.hideComments }]);
       if (!views.has(best.key)) continue;
       best.canvas.width = r.width;
       best.canvas.height = r.height;
       best.canvas.getContext("2d").putImageData(new ImageData(r.pixels, r.width, r.height), 0, 0);
       best.canvas.dataset.rendered = "1";
       best.scale = scale;
+      best.hideSig = sig;
     } catch (err) {
       console.error(err);
     }
@@ -275,8 +278,29 @@ export function scrollToRect(key, rect) {
 
 function redraw(key) {
   const v = views.get(key);
-  if (v) drawOverlay(v);
+  if (!v) return;
+  // a comment of the file was deleted, or the deletion undone: draw the page again
+  if (v.hideSig != null && v.hideSig !== hideSig(key)) { v.scale = 0; want(v); }
+  drawOverlay(v);
 }
+
+// The file's own comments the user deleted: they leave the screen now, and the file when it is saved.
+function hiddenAnnots(key) {
+  return (state.objects[key] || []).filter((o) => o.type === "delannot").map((o) => o.i);
+}
+const hideSig = (key) => hiddenAnnots(key).join(",") + (state.hideComments ? "|h" : "");
+
+// "Hide comments": for reading. Only the screen changes; the comments stay in the file.
+export function setHideComments(on) {
+  state.hideComments = Boolean(on);
+  pagesEl.classList.toggle("hide-comments", state.hideComments);
+  if (state.hideComments) { closePopover(); if (COMMENT_TYPES.has(findObject(state.selection?.key, state.selection?.id)?.type)) select(null); }
+  for (const v of views.values()) if (v.hideSig != null && v.hideSig !== hideSig(v.key)) { v.scale = 0; want(v); }
+  emit("hidecomments");
+}
+
+// What counts as a comment: these become PDF annotations and show in the Comments list.
+export const COMMENT_TYPES = new Set(["highlight", "note", "caret", "textbox"]);
 
 // Dark pages for night reading (set on the root element, so it applies before the first page is drawn).
 export const nightPages = () => document.documentElement.dataset.night === "1";
@@ -355,9 +379,45 @@ function renderObject(v, o) {
     case "highlight":
       for (const q of o.quads) {
         const b = quadBox(q);
-        add(h("div", { class: `obj obj-hl ${o.style || ""}`, style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]), "--hl": o.color } }));
+        add(h("div", { class: `obj obj-hl cm ${o.style || ""}`, title: o.text || null, style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]), "--hl": o.color } }));
+      }
+      if (o.style === "replace" && o.quads.length) {
+        const b = quadBox(o.quads[o.quads.length - 1]);
+        add(caretMark(b[2], b[1], b[3], o.color, o.text));
       }
       break;
+    case "caret":
+      add(caretMark(o.x, o.top, o.bottom, o.color, o.text || t("Insert text")));
+      break;
+    case "textbox": {
+      const bw = o.border ?? 1;
+      if (o.callout) {
+        const { svg, mk } = pageSvg(v, o);
+        svg.classList.add("cm");
+        const [tip, knee, end] = calloutLine(o, o.callout);
+        const pts = `${tip[0]},${tip[1]} ${knee[0]},${knee[1]} ${end[0]},${end[1]}`;
+        const stroke = { stroke: o.color, "stroke-width": Math.max(1, bw), fill: "none", "stroke-linejoin": "miter" };
+        mk("polyline", { points: pts, ...stroke });
+        const a = Math.atan2(knee[1] - tip[1], knee[0] - tip[0]), len = 10 * Math.max(1, bw), sp = Math.PI / 6;
+        mk("polyline", { points: `${tip[0] + len * Math.cos(a - sp)},${tip[1] + len * Math.sin(a - sp)} ${tip[0]},${tip[1]} ${tip[0] + len * Math.cos(a + sp)},${tip[1] + len * Math.sin(a + sp)}`, ...stroke });
+        mk("polyline", { points: pts, stroke: "transparent", "stroke-width": 10, fill: "none" });
+      }
+      const el = add(h("div", { class: "obj obj-tbox cm" + (o.text ? "" : " empty"), style: {
+        left: px(o.x), top: px(o.y), width: px(o.w), height: px(o.h), borderWidth: px(bw), borderColor: o.color, color: o.color,
+        background: o.fill || "transparent", fontSize: px(o.size || 12), padding: px(bw / 2), fontFamily: cssFamily(fontKey("sans", false)),
+      } }, h("div", { class: "tb-text" }, o.text || "")));
+      if (!o.text) el.dataset.placeholder = t("Type here");
+      break;
+    }
+    case "cloud": {
+      const { mk } = pageSvg(v, o);
+      const segs = cloudSegments(o.x, o.y, o.w, o.h);
+      const d = `M${segs[0][0]} ${segs[0][1]} ` + segs.map((g) => `C${g[2]} ${g[3]} ${g[4]} ${g[5]} ${g[6]} ${g[7]}`).join(" ") + " Z";
+      const n = mk("path", { d, stroke: o.stroke || "none", "stroke-width": o.lineWidth, fill: o.fill || "none", "stroke-linejoin": "round" });
+      if (o.fill) n.style.pointerEvents = "visiblePainted";
+      mk("path", { d, stroke: "transparent", "stroke-width": Math.max(10, o.lineWidth + 8), fill: "none" });
+      break;
+    }
     case "line":
     case "ink": {
       const svg = document.createElementNS(SVGNS, "svg");
@@ -390,13 +450,53 @@ function renderObject(v, o) {
       break;
     }
     case "note": {
-      const el = add(h("div", { class: "obj obj-note", title: o.text || t("Comment"), style: { left: px(o.x), top: px(o.y) } }));
+      const el = add(h("div", { class: "obj obj-note cm", title: o.text || t("Comment"), style: { left: px(o.x), top: px(o.y) } }));
       el.append(icon("note", 14));
       break;
     }
     default:
       break;
   }
+}
+
+// An SVG as big as the page, for line-like objects; mk() adds a part that can be grabbed by its line.
+function pageSvg(v, o) {
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("class", "obj obj-vec");
+  svg.setAttribute("viewBox", `0 0 ${v.page.w} ${v.page.h}`);
+  svg.setAttribute("width", v.page.w);
+  svg.setAttribute("height", v.page.h);
+  svg.style.cssText = "left:0;top:0;overflow:visible;pointer-events:none";
+  svg.dataset.id = o.id;
+  v.objs.append(svg);
+  const mk = (tag, attrs) => {
+    const n = document.createElementNS(SVGNS, tag);
+    for (const [k, val] of Object.entries(attrs)) n.setAttribute(k, val);
+    n.style.pointerEvents = "visibleStroke";
+    n.style.cursor = "move";
+    n.dataset.id = o.id;
+    svg.append(n);
+    return n;
+  };
+  return { svg, mk };
+}
+
+// The ^ of an insertion, drawn like the PDF's own caret.
+function caretMark(x, top, bottom, color, title) {
+  const [x0, y0, x1, y1] = caretBox(x, top, bottom);
+  const w = x1 - x0, ht = y1 - y0;
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("class", "obj obj-caret cm");
+  svg.setAttribute("viewBox", `0 0 ${w} ${ht}`);
+  svg.setAttribute("width", w);
+  svg.setAttribute("height", ht);
+  svg.style.cssText = `left:${x0}px;top:${y0}px;overflow:visible`;
+  const p = document.createElementNS(SVGNS, "path");
+  p.setAttribute("d", `M0 ${ht} C${w * 0.4} ${ht} ${w / 2} ${ht * 0.5} ${w / 2} 0 C${w / 2} ${ht * 0.5} ${w * 0.6} ${ht} ${w} ${ht} Z`);
+  p.setAttribute("fill", color || "#1d4ed8");
+  svg.append(p);
+  if (title) { const tt = document.createElementNS(SVGNS, "title"); tt.textContent = title; svg.append(tt); }
+  return svg;
 }
 
 function smoothPath(p) {
@@ -484,8 +584,12 @@ function objectBox(v, o) {
     }
     case "image":
       return rotatedBox(o.x, o.y, o.w, o.h, o.angle);
-    case "rect": case "ellipse": case "whiteout":
+    case "rect": case "ellipse": case "whiteout": case "textbox": case "cloud":
       return [o.x, o.y, o.x + o.w, o.y + o.h];
+    case "caret": {
+      const b = caretBox(o.x, o.top, o.bottom);
+      return [b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1];
+    }
     case "redact":
       if (o.quads) return union(o.quads.map(quadBox));
       return [o.x, o.y, o.x + o.w, o.y + o.h];
@@ -528,9 +632,12 @@ function drawSelection(v) {
   if (!o) return;
   const b = objectBox(v, o);
   const box = h("div", { class: "selbox", style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]) } });
-  const resizable = ["image", "rect", "ellipse", "whiteout"].includes(o.type) || (o.type === "redact" && !o.quads);
+  const resizable = ["image", "rect", "ellipse", "whiteout", "textbox", "cloud"].includes(o.type) || (o.type === "redact" && !o.quads);
   if (resizable && !o.angle) for (const c of ["nw", "ne", "sw", "se"]) box.append(h("div", { class: "hd " + c, "data-handle": c }));
   v.sel.append(box);
+  if (o.type === "textbox" && o.callout) {
+    v.sel.append(h("div", { class: "selbox", style: { left: px(o.callout.x), top: px(o.callout.y), width: "0", height: "0", outline: "none" } }, h("div", { class: "hd tip", "data-handle": "tip", title: t("Drag to point somewhere else") })));
+  }
   if (o.type === "line") {
     for (const [n, x, y] of [["p1", o.x1, o.y1], ["p2", o.x2, o.y2]]) {
       v.sel.append(h("div", { class: "selbox", style: { left: px(x), top: px(y), width: "0", height: "0", outline: "none" } }, h("div", { class: "hd " + n, "data-handle": n })));
@@ -598,21 +705,30 @@ function onPointerDown(e) {
   const handle = e.target.dataset?.handle;
   if (handle && state.selection?.key === v.key) {
     e.preventDefault();
+    finishEdit(); // a text box being typed in: its words are kept, then the handle moves
     return dragHandle(v, e, handle);
   }
   const hitId = e.target.closest("[data-id]")?.dataset.id;
-  if (hitId && OBJECT_TOOLS.has(state.tool)) {
+  const hitObj = hitId ? findObject(v.key, hitId) : null;
+  // The Comment tool picks up comments it lands on; Insert text opens the insertion it lands on.
+  const commentHit = hitObj && ((state.tool === "note" && ["note", "textbox", "caret"].includes(hitObj.type)) || (state.tool === "highlight" && hitObj.type === "caret"));
+  if (hitId && (OBJECT_TOOLS.has(state.tool) || commentHit)) {
     e.preventDefault();
-    const o = findObject(v.key, hitId);
+    const o = hitObj;
     if (editing && editing.id === hitId) return;
     finishEdit();
     if (o && state.tool === "text" && (o.type === "text" || o.type === "edittext")) {
       select(v.key, hitId);
       return startEdit(v, o);
     }
-    if (o && o.type === "note") {
+    if (o && (o.type === "note" || o.type === "caret")) {
       select(v.key, hitId);
       return dragMove(v, e, o, () => openNote(v, o));
+    }
+    if (o && o.type === "textbox") {
+      const was = state.selection?.key === v.key && state.selection.id === hitId;
+      select(v.key, hitId);
+      return dragMove(v, e, o, () => { if (was) editTextbox(v, o); });
     }
     select(v.key, hitId);
     return dragMove(v, e, o);
@@ -622,14 +738,20 @@ function onPointerDown(e) {
 
   switch (state.tool) {
     case "select": e.preventDefault(); return textSelect(v, e, pt, "select");
-    case "highlight": e.preventDefault(); return textSelect(v, e, pt, "highlight");
+    case "highlight": e.preventDefault(); return state.style.highlight.kind === "insert" ? addCaret(v, pt) : textSelect(v, e, pt, "highlight");
     case "text": e.preventDefault(); return addText(v, pt);
     case "edittext": e.preventDefault(); return editLine(v, pt);
     case "draw": e.preventDefault(); return drawInk(v, e, pt);
     case "shapes": e.preventDefault(); return drawShape(v, e, pt, state.style.shape.kind);
     case "whiteout": e.preventDefault(); return drawShape(v, e, pt, "whiteout");
     case "redact": e.preventDefault(); return drawShape(v, e, pt, "redact");
-    case "note": e.preventDefault(); return addNote(v, pt);
+    case "note": {
+      e.preventDefault();
+      const kind = state.style.note.kind;
+      if (kind === "textbox") return drawTextbox(v, e, pt);
+      if (kind === "callout") return addCallout(v, pt);
+      return addNote(v, pt);
+    }
     case "fill": e.preventDefault(); emit("fill-click", { key: v.key, pt }); return;
     case "sign": emit("need-signature"); return;
     case "image": emit("need-image"); return;
@@ -643,7 +765,8 @@ function onDoubleClick(e) {
   if (!v || !id) return;
   const o = findObject(v.key, id);
   if (o && (o.type === "text" || o.type === "edittext")) startEdit(v, o);
-  if (o && o.type === "note") openNote(v, o);
+  if (o && o.type === "textbox") editTextbox(v, o);
+  if (o && (o.type === "note" || o.type === "caret" || o.type === "highlight")) openNote(v, o);
 }
 
 // Runs a pointer drag; `move(pt)` on every move, `up(pt, moved)` at the end.
@@ -686,6 +809,8 @@ export function moveObject(o, dx, dy) {
       else { o.x += dx; o.y += dy; }
       break;
     case "edittext": o.x += dx; o.y += dy; break; // the cover stays where the old text was
+    case "caret": o.x += dx; o.top += dy; o.bottom += dy; break;
+    // a callout's box moves, the spot it points at stays (as in other PDF apps)
     default: o.x += dx; o.y += dy;
   }
 }
@@ -717,6 +842,10 @@ function dragHandle(v, e, handle) {
       if (handle === "p1") { o.x1 = pt[0]; o.y1 = pt[1]; } else { o.x2 = pt[0]; o.y2 = pt[1]; }
       return drawOverlay(v);
     }
+    if (handle === "tip") {
+      o.callout = { x: clamp(pt[0], 0, v.page.w), y: clamp(pt[1], 0, v.page.h) };
+      return drawOverlay(v);
+    }
     let x0 = orig.x, y0 = orig.y, x1 = orig.x + orig.w, y1 = orig.y + orig.h;
     if (handle.includes("w")) x0 = Math.min(pt[0], x1 - 4);
     if (handle.includes("e")) x1 = Math.max(pt[0], x0 + 4);
@@ -729,7 +858,7 @@ function dragHandle(v, e, handle) {
     }
     o.x = x0; o.y = y0; o.w = x1 - x0; o.h = y1 - y0;
     drawOverlay(v);
-  }, (pt, moved) => { if (moved) editObjects(v.key, t("Resize"), () => {}, before); });
+  }, (pt, moved) => { if (moved) editObjects(v.key, handle === "tip" ? t("Move the arrow") : t("Resize"), () => {}, before); });
 }
 
 /* ---------- text ---------- */
@@ -780,16 +909,21 @@ export function startEdit(v, o, before = null, isNew = false) {
 export function finishEdit() {
   if (!editing) return;
   const { key, id, textarea, before, isNew } = editing;
+  const editing0 = { text: editing.startText };
   editing = null;
   textarea.remove();
   const list = state.objects[key] || [];
   const o = list.find((x) => x.id === id);
   if (o) {
     o.text = o.text.replace(/\s+$/, "");
-    if (!o.text && o.type === "text") {
+    const box = o.type === "textbox";
+    if (box && !isNew && o.text !== editing0.text) o.modified = Date.now();
+    if (!o.text && (o.type === "text" || box)) {
       state.objects[key] = list.filter((x) => x.id !== id);
-      if (!isNew) editObjects(key, t("Delete text"), () => {}, before);
+      if (!isNew) editObjects(key, box ? t("Delete text box") : t("Delete text"), () => {}, before);
       state.selection = null;
+    } else if (box) {
+      editObjects(key, isNew ? (o.callout ? t("Add callout") : t("Add text box")) : t("Edit text box"), () => {}, before);
     } else {
       editObjects(key, isNew ? t("Add text") : t("Edit text"), () => {}, before);
     }
@@ -945,18 +1079,34 @@ function textSelect(v, e, start, mode) {
   });
 }
 
-function addHighlight(v, quads, style = "highlight") {
-  const color = state.style.highlight.color;
-  editObjects(v.key, t("Highlight"), (list) => list.push({ id: newId(), type: "highlight", style: style === "highlight" ? "" : style, quads, color, created: Date.now() }));
+export const MARK_NAMES = () => ({ highlight: t("Highlight"), underline: t("Underline"), strike: t("Strikeout"), squiggly: t("Squiggly"), replace: t("Replace text"), insert: t("Insert text") });
+
+function addHighlight(v, quads, style) {
+  const s = state.style.highlight;
+  style = style || (s.kind === "insert" ? "highlight" : s.kind);
+  const color = style === "highlight" ? s.color : s.colors[style] || s.color;
+  const o = { id: newId(), type: "highlight", style: style === "highlight" ? "" : style, quads, color, created: Date.now() };
+  editObjects(v.key, MARK_NAMES()[style] || t("Highlight"), (list) => list.push(o));
+  // Replace text: type the new words straight away
+  if (style === "replace") { select(v.key, o.id); openNote(v, findObject(v.key, o.id), true); }
+}
+
+// Insert text: a ^ in the gap between two letters, with the words that go in.
+async function addCaret(v, pt) {
+  let at = null;
+  try { at = await call("caretAt", [v.page.src, v.page.index, pt]); } catch { /* no text here */ }
+  const o = { id: newId(), type: "caret", x: at ? at.x : pt[0], top: at ? at.top : pt[1] - 9, bottom: at ? at.bottom : pt[1] + 3, text: "", color: state.style.highlight.colors.insert, created: Date.now() };
+  editObjects(v.key, t("Insert text"), (l) => l.push(o));
+  select(v.key, o.id);
+  openNote(v, findObject(v.key, o.id), true);
 }
 
 function openSelectionPopover(v, quads, text, ev, tmp) {
   const act = (fn) => () => { closePopover(); fn(); };
   const pop = h("div", { class: "popover", role: "toolbar" },
     h("button", { onclick: act(async () => { try { await navigator.clipboard.writeText(text); toast(t("Copied")); } catch { toast(t("Copy was blocked by the browser."), "error"); } }) }, icon("copy", 16), t("Copy")),
-    h("button", { onclick: act(() => addHighlight(v, quads)) }, icon("highlight", 16), t("Highlight")),
-    h("button", { onclick: act(() => addHighlight(v, quads, "underline")) }, t("Underline")),
-    h("button", { onclick: act(() => addHighlight(v, quads, "strike")) }, t("Strike")),
+    h("button", { onclick: act(() => addHighlight(v, quads, "highlight")) }, icon("highlight", 16), t("Highlight")),
+    ...["underline", "strike", "squiggly", "replace"].map((k) => h("button", { class: "icon", title: MARK_NAMES()[k], "aria-label": MARK_NAMES()[k], onclick: act(() => addHighlight(v, quads, k)) }, icon(k, 18))),
     h("button", { class: "danger", onclick: act(() => editObjects(v.key, t("Mark for redaction"), (l) => l.push({ id: newId(), type: "redact", quads }))) }, icon("redact", 16), t("Redact")),
   );
   showPopover(pop, ev.clientX, ev.clientY + 14, () => tmp.remove());
@@ -1081,7 +1231,8 @@ function addNote(v, pt) {
 }
 
 function openNote(v, o, isNew = false) {
-  const ta = h("textarea", { placeholder: t("Write a comment"), "aria-label": t("Comment") });
+  const hint = o.type === "caret" ? t("The words to insert") : o.type === "highlight" && o.style === "replace" ? t("The new words") : t("Write a comment");
+  const ta = h("textarea", { placeholder: hint, "aria-label": hint });
   ta.value = o.text || "";
   const save = () => {
     const text = ta.value.trim();
@@ -1089,12 +1240,110 @@ function openNote(v, o, isNew = false) {
     closePopover();
   };
   const del = () => { editObjects(v.key, t("Delete comment"), (l) => l.splice(l.findIndex((n) => n.id === o.id), 1)); closePopover(); };
+  ta.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && mod(ev)) { ev.preventDefault(); save(); } ev.stopPropagation(); });
   const pop = h("div", { class: "popover note-pop" }, ta, h("div", {},
     h("button", { class: "ghost danger", onclick: del }, t("Delete")),
     h("button", { class: "primary", onclick: save }, t("Save"))));
   const r = v.layer.getBoundingClientRect();
-  showPopover(pop, r.left + (o.x + 10) * state.zoom, r.top + (o.y + 26) * state.zoom);
+  const b = o.type === "note" ? [o.x, o.y, o.x + 20, o.y + 20] : objectBox(v, o);
+  showPopover(pop, r.left + ((b[0] + b[2]) / 2) * state.zoom, r.top + (b[3] + 6) * state.zoom);
   setTimeout(() => ta.focus(), 30);
+}
+
+// From the Comments panel: change the words of one of the comments added here.
+export function openComment(key, id) {
+  const v = views.get(key), o = findObject(key, id);
+  if (!v || !o) return;
+  if (o.type === "textbox") return editTextbox(v, o);
+  openNote(v, o);
+}
+
+// Points at a spot on the page for a moment (a comment of the file, which cannot be selected).
+export function flashRect(key, b) {
+  const v = views.get(key);
+  if (!v) return;
+  const el = h("div", { class: "flash", style: { left: px(b[0] - 3), top: px(b[1] - 3), width: px(b[2] - b[0] + 6), height: px(b[3] - b[1] + 6) } });
+  v.extras.append(el);
+  setTimeout(() => el.remove(), 1600);
+}
+
+/* ---------- text boxes and callouts ---------- */
+
+const boxStyle = () => state.style.textbox;
+// The height of a box for `lines` lines of text, with the border and the inner margin the PDF uses.
+const boxHeight = (size, border, lines = 1) => Math.ceil(size * 1.2 * lines + 3 * border + 2);
+
+function newBox(x, y, w, ht, extra = {}) {
+  const s = boxStyle();
+  return { id: newId(), type: "textbox", x, y, w, h: ht, text: "", size: s.size, color: s.color, fill: s.fill || "", border: s.border, created: Date.now(), ...extra };
+}
+
+function placeNew(v, o) {
+  const before = clone(state.objects[v.key] || []);
+  state.objects[v.key] = [...(state.objects[v.key] || []), o];
+  state.selection = { key: v.key, id: o.id };
+  drawOverlay(v);
+  editTextbox(v, o, before, true);
+}
+
+// Drag a box, or click for a box of a standard size, then type.
+function drawTextbox(v, e, start) {
+  const box = h("div", { class: "drag-box" });
+  v.extras.append(box);
+  const rect = (pt) => [Math.min(start[0], pt[0]), Math.min(start[1], pt[1]), Math.abs(pt[0] - start[0]), Math.abs(pt[1] - start[1])];
+  track(v, e, (pt) => {
+    const [x, y, w, ht] = rect(pt);
+    Object.assign(box.style, { left: px(x), top: px(y), width: px(w), height: px(ht) });
+  }, (pt, moved) => {
+    box.remove();
+    const s = boxStyle();
+    let [x, y, w, ht] = rect(pt);
+    if (!moved || w < 24 || ht < 10) { w = 200; ht = boxHeight(s.size, s.border, 2); x = start[0]; y = start[1] - s.size; }
+    x = clamp(x, 0, Math.max(0, v.page.w - w)); y = clamp(y, 0, Math.max(0, v.page.h - ht));
+    placeNew(v, newBox(x, y, w, ht));
+  });
+}
+
+// A callout: click the spot it points at; the box goes up and to the right of it, where there is room.
+function addCallout(v, pt) {
+  const s = boxStyle();
+  const w = 170, ht = boxHeight(s.size, s.border, 2);
+  let x = pt[0] + 44, y = pt[1] - 56 - ht;
+  if (x + w > v.page.w - 8) x = pt[0] - 44 - w;
+  if (y < 8) y = pt[1] + 44;
+  x = clamp(x, 4, Math.max(4, v.page.w - w - 4)); y = clamp(y, 4, Math.max(4, v.page.h - ht - 4));
+  placeNew(v, newBox(x, y, w, ht, { callout: { x: pt[0], y: pt[1] } }));
+}
+
+export function editTextbox(v, o, before = null, isNew = false) {
+  if (typeof v === "string") v = views.get(v);
+  finishEdit();
+  closePopover();
+  drawOverlay(v);
+  const el = v.objs.querySelector(`.obj-tbox[data-id="${o.id}"]`);
+  if (!el) return;
+  const bw = o.border ?? 1;
+  const ta = h("textarea", { class: "obj obj-tbox tb-edit", spellcheck: "true", "aria-label": o.callout ? t("Callout") : t("Text box"), placeholder: t("Type here"), style: {
+    left: px(o.x), top: px(o.y), width: px(o.w), height: px(o.h), borderWidth: px(bw), borderColor: o.color, color: o.color,
+    background: o.fill || "rgb(255 255 255 / 0.6)", fontSize: px(o.size || 12), padding: px(bw / 2), fontFamily: cssFamily(fontKey("sans", false)),
+  } });
+  ta.value = o.text || "";
+  el.style.visibility = "hidden";
+  v.objs.append(ta);
+  editing = { key: v.key, id: o.id, textarea: ta, mirror: el, before: before || clone(state.objects[v.key]), isNew, startText: o.text || "" };
+  // the box grows with the text, as in other PDF apps; it never shrinks while typing
+  const grow = () => {
+    const need = ta.scrollHeight + 2 * bw;
+    if (need > o.h + 0.5) { o.h = Math.min(need, v.page.h - o.y); ta.style.height = px(o.h); drawSelection(v); }
+  };
+  ta.addEventListener("input", () => { o.text = ta.value; grow(); });
+  ta.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" || (ev.key === "Enter" && mod(ev))) { ev.preventDefault(); finishEdit(); }
+    ev.stopPropagation();
+  });
+  ta.addEventListener("blur", () => setTimeout(() => { if (editing && editing.textarea === ta && document.activeElement !== ta) finishEdit(); }, 120));
+  setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); grow(); }, 0);
+  emit("editing", true);
 }
 
 /* ---------- placing signatures and pictures ---------- */
@@ -1300,6 +1549,13 @@ export function updateSelected(label, fn) {
   if (!s) return false;
   const o = findObject(s.key, s.id);
   if (!o) return false;
+  if (editing && editing.id === o.id && o.type === "textbox") {
+    fn(o);
+    const bw = o.border ?? 1;
+    Object.assign(editing.textarea.style, { fontSize: px(o.size || 12), color: o.color, borderColor: o.color, borderWidth: px(bw), padding: px(bw / 2), background: o.fill || "rgb(255 255 255 / 0.6)" });
+    editing.textarea.dispatchEvent(new Event("input"));
+    return true;
+  }
   if (editing && editing.id === o.id) {
     fn(o);
     const ta = editing.textarea;

@@ -4,7 +4,8 @@ import { t, tn, tp, ts, translatePage, LANGS, chosenLang, setLang } from "./i18n
 import { state, on, emit, history, newKey, setPages, pageByKey, search, setObjects, editObjects } from "./state.js";
 import { call, startWorker } from "./rpc.js";
 import { $, $$, h, icon, toast, readFile, kindOf, jpegOrientation, normalizeImage, clamp, clone, uid, mod, baseName, debounce, openDialog, popupMenu, panelId, closePanel, saveFile, isMac } from "./util.js";
-import { initViewer, setZoom, fitZoom, setSpread, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages } from "./viewer.js";
+import { initViewer, setZoom, fitZoom, setSpread, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages, setHideComments, MARK_NAMES, editTextbox, openComment } from "./viewer.js";
+import { commentsPanel, makeSummary } from "./comments.js";
 import { openCommands, commandsOpen } from "./commands.js";
 import { initOrganizer, render as renderOrganizer, thumbs, compactRanges } from "./organize.js";
 import { FAMILIES, ensureFont } from "./fonts.js";
@@ -286,7 +287,14 @@ function commandList() {
     tool("image", t("Add a picture"), ["image", "photo", "logo", "insert picture", "stamp"]),
     tool("whiteout", t("White-out"), ["erase", "cover", "remove text", "correction", "blank out"]),
     tool("highlight", t("Highlight"), ["marker", "mark", "underline", "strike out", "strikethrough"]),
+    ...["underline", "strike", "squiggly", "replace", "insert"].map((k) => ({ label: MARK_NAMES()[k], keys: { underline: ["underline", "mark text"], strike: ["strike out", "strikethrough", "cross out", "delete text"], squiggly: ["squiggly", "wavy line", "squiggle"], replace: ["replace text", "correction", "change words", "proofread"], insert: ["insert text", "caret", "add words", "proofread"] }[k], icon: k, when: doc, run: () => RB_EXTRA[k].run() })),
     tool("note", t("Comment"), ["note", "sticky note", "annotation", "remark", "annotate"]),
+    { label: t("Text box"), keys: ["text box", "free text", "typewriter", "comment box", "frame"], icon: "textbox", when: doc, run: () => RB_EXTRA.textbox.run() },
+    { label: t("Callout"), keys: ["callout", "call-out", "arrow with text", "label", "pointer"], icon: "callout", when: doc, run: () => RB_EXTRA.callout.run() },
+    { label: t("Cloud"), keys: ["cloud", "revision cloud", "cloudy border"], icon: "cloud", when: doc, run: () => RB_EXTRA.cloud.run() },
+    { label: t("Comments: list, jump to, delete"), keys: ["comments", "annotations", "review", "comment list", "notes list", "markup list"], icon: "comments", when: doc, run: openComments },
+    { label: t("Summary of the comments as a PDF"), keys: ["summary", "comment summary", "summarize comments", "summarise comments", "list comments", "print comments"], icon: "summary", when: doc, run: () => makeSummary(commentHooks) },
+    { label: state.hideComments ? t("Show comments") : t("Hide comments"), keys: ["hide comments", "show comments", "hide annotations", "clean view"], icon: "eyeoff", when: doc, run: () => setHideComments(!state.hideComments) },
     tool("draw", t("Draw"), ["pen", "freehand", "ink", "pencil", "scribble"]),
     tool("shapes", t("Shapes"), ["rectangle", "circle", "arrow", "line", "box", "square"]),
     tool("sign", t("Sign"), ["signature", "initials", "autograph", "fill and sign"]),
@@ -459,7 +467,44 @@ const RB_EXTRA = {
   einvoice: { label: () => t("E-invoice to PDF"), icon: "invoice", run: () => chooseFiles({ einvoice: true, newTab: state.pages.length > 0 }), always: true },
   safe: { label: () => t("Check before you send"), icon: "shield", run: () => togglePanel("safe", () => safeDialog(safeHooks())), on: () => panelId() === "safe" },
   signatures: { label: () => t("Signatures"), icon: "certificate", run: () => togglePanel("signatures", signaturesPanel), enabled: () => signedNow(), on: () => panelId() === "signatures" },
+  underline: markKind("underline"),
+  strike: markKind("strike"),
+  squiggly: markKind("squiggly"),
+  replace: markKind("replace"),
+  insert: markKind("insert"),
+  textbox: noteKind("textbox", () => t("Text box")),
+  callout: noteKind("callout", () => t("Callout")),
+  cloud: { label: () => t("Cloud"), icon: "cloud", run: () => { state.style.shape.kind = "cloud"; activateTool(toolById("shapes")); renderCtx(); renderRail(); }, on: () => state.tool === "shapes" && state.view === "edit" && state.style.shape.kind === "cloud" },
+  comments: { label: () => t("Comments"), icon: "comments", run: openComments, on: () => panelId() === "comments" },
+  summary: { label: () => t("Summary"), icon: "summary", run: () => makeSummary(commentHooks) },
+  hidecomments: { label: () => t("Hide comments"), icon: "eyeoff", run: () => setHideComments(!state.hideComments), on: () => state.hideComments },
 };
+
+// Ribbon buttons for the other kinds of the Highlight and Comment tools
+function markKind(kind) {
+  return { label: () => MARK_NAMES()[kind], icon: kind, run: () => { state.style.highlight.kind = kind; activateTool(toolById("highlight")); renderCtx(); renderRail(); }, on: () => state.tool === "highlight" && state.view === "edit" && state.style.highlight.kind === kind };
+}
+function noteKind(kind, label) {
+  return { label, icon: kind, run: () => { state.style.note.kind = kind; activateTool(toolById("note")); renderCtx(); renderRail(); }, on: () => state.tool === "note" && state.view === "edit" && state.style.note.kind === kind };
+}
+// In the ribbon, the Highlight, Comment and Shapes buttons stand for their first kind; the others have buttons of their own.
+const RB_FIRST_KIND = { highlight: () => [state.style.highlight, "highlight"], note: () => [state.style.note, "note"] };
+function ribbonPressed(tool) {
+  if (state.tool !== tool.id || state.view !== "edit") return false;
+  if (RB_FIRST_KIND[tool.id]) { const [st, first] = RB_FIRST_KIND[tool.id](); return st.kind === first; }
+  if (tool.id === "shapes") return state.style.shape.kind !== "cloud";
+  return true;
+}
+function ribbonPick(tool) {
+  if (RB_FIRST_KIND[tool.id]) { const [st, first] = RB_FIRST_KIND[tool.id](); st.kind = first; }
+  if (tool.id === "shapes" && state.style.shape.kind === "cloud") state.style.shape.kind = "rect";
+}
+
+const commentHooks = { openPdf: (bytes, name) => openFiles([new File([bytes], name, { type: "application/pdf" })], { newTab: true }) };
+function openComments() {
+  setView("edit");
+  togglePanel("comments", () => commentsPanel(commentHooks));
+}
 
 // [id, tab name, [[group name, [tool or action ids]]]]; a "." in front: a small button, three to a column
 const RIBBON = () => [
@@ -479,9 +524,11 @@ const RIBBON = () => [
     [t("Find"), ["find"]],
   ]],
   ["comment", t("Comment"), [
-    [t("Mark up"), ["highlight", "note"]],
-    [t("Draw"), ["draw", "shapes"]],
+    [t("Mark text"), ["highlight", ".underline", ".strike", ".squiggly", ".replace", ".insert"]],
+    [t("Comment"), ["note", "textbox", "callout"]],
+    [t("Draw"), ["draw", "shapes", ".cloud"]],
     [t("Stamp"), ["stamp"]],
+    [t("Comments"), ["comments", ".summary", ".hidecomments"]],
   ]],
   ["sign", t("Fill & Sign"), [
     [t("Fill in"), ["fill", "text", ".clearform"]],
@@ -518,10 +565,10 @@ function ribbonButton(id, empty, small) {
   const size = small ? 16 : 22;
   const tool = toolById(id);
   if (tool) {
-    const pressed = !empty && (tool.on ? tool.on() : !tool.action && state.tool === tool.id && state.view === "edit");
+    const pressed = !empty && (tool.on ? tool.on() : !tool.action && ribbonPressed(tool));
     return h("button", { type: "button", class: cls, "data-tool": tool.id, "aria-pressed": String(pressed),
       title: empty && !tool.always ? t("{label}: open a PDF first", { label: tool.label }) : tool.hint || tool.label,
-      onclick: () => { endPeek(); activateTool(tool); } }, icon(tool.icon, size), h("span", { class: "lbl" }, tool.short || tool.label));
+      onclick: () => { endPeek(); ribbonPick(tool); activateTool(tool); renderCtx(); } }, icon(tool.icon, size), h("span", { class: "lbl" }, tool.short || tool.label));
   }
   const x = RB_EXTRA[id];
   if (!x) return null;
@@ -720,6 +767,19 @@ function seg(options, current, onPick, label) {
     h("button", { type: "button", "aria-pressed": String(v === current), title: text, "aria-label": ic ? text : null, onclick: () => onPick(v) }, ic ? icon(ic, 18) : text)));
 }
 
+// Text boxes and callouts: the colour of the words and the border, the size, the fill, a border or not.
+const FILLS = ["", "#fff3b0", "#ffffff", "#dbeafe", "#dcfce7", "#fde2e4"];
+function boxControls(get, set) {
+  const s = get();
+  const cur = (s.fill || "").toLowerCase();
+  return [
+    swatches(COLORS, s.color, (c) => set({ color: c })),
+    h("label", {}, t("Size"), h("select", { onchange: (e) => set({ size: Number(e.target.value) }) }, [8, 9, 10, 11, 12, 14, 16, 18, 20, 24].map((n) => h("option", { value: n, selected: n === (s.size || 12) }, `${n} pt`)))),
+    h("span", { class: "swatches fills", role: "group", "aria-label": t("Fill") }, FILLS.map((c) => h("button", { type: "button", class: "swatch" + (c ? "" : " nofill"), style: c ? { background: c } : {}, title: c ? colourName(c) : t("No fill"), "aria-label": c ? t("Fill: {colour}", { colour: colourName(c) }) : t("No fill"), "aria-pressed": String(cur === c), onclick: () => set({ fill: c }) }))),
+    h("label", {}, h("input", { type: "checkbox", checked: (s.border ?? 1) > 0, onchange: (e) => set({ border: e.target.checked ? 1 : 0 }) }), t("Border")),
+  ];
+}
+
 function textControls(get, set) {
   const s = get();
   const fam = FAMILIES.find((f) => f.id === s.family) || FAMILIES[0];
@@ -742,25 +802,36 @@ function renderCtx() {
   if (state.view === "organize") {
     parts.push(h("span", { class: "hint" }, t("Drag pages to reorder them. Select pages with click, Ctrl+click or Shift+click.")));
   } else if (o) {
-    const names = { text: t("Text"), edittext: t("Edited text"), image: t("Picture"), rect: t("Rectangle"), ellipse: t("Ellipse"), line: t("Line"), ink: t("Drawing"), whiteout: "White-out", redact: t("Redaction"), highlight: t("Highlight"), note: t("Comment") };
+    const names = { text: t("Text"), edittext: t("Edited text"), image: t("Picture"), rect: t("Rectangle"), ellipse: t("Ellipse"), line: t("Line"), ink: t("Drawing"), whiteout: "White-out", redact: t("Redaction"), highlight: MARK_NAMES()[o.style || "highlight"], note: t("Comment"), caret: MARK_NAMES().insert, textbox: o.callout ? t("Callout") : t("Text box"), cloud: t("Cloud") };
     parts.push(h("strong", {}, names[o.type] || t("Item")));
     if (o.type === "text" || o.type === "edittext") {
       parts.push(...textControls(() => o, (patch) => { updateSelected(t("Change text style"), (x) => Object.assign(x, patch)); renderCtx(); }));
       parts.push(h("button", { type: "button", class: "secondary", onclick: () => startEdit(sel.key, o) }, t("Edit")));
     }
-    if (["rect", "ellipse", "line", "ink"].includes(o.type)) {
+    if (o.type === "textbox") {
+      parts.push(...boxControls(() => o, (patch) => { updateSelected(t("Change text box"), (x) => Object.assign(x, patch)); renderCtx(); }));
+      parts.push(h("button", { type: "button", class: "secondary", onclick: () => editTextbox(sel.key, o) }, t("Edit")));
+    }
+    if (o.type === "caret") {
+      parts.push(swatches(COLORS, o.color, (c) => { updateSelected(t("Change colour"), (x) => (x.color = c)); renderCtx(); }));
+      parts.push(h("button", { type: "button", class: "secondary", onclick: () => openComment(sel.key, o.id) }, t("Words…")));
+    }
+    if (["rect", "ellipse", "line", "ink", "cloud"].includes(o.type)) {
       parts.push(swatches(COLORS, o.stroke, (c) => { updateSelected(t("Change colour"), (x) => (x.stroke = c)); renderCtx(); }));
       parts.push(h("label", {}, t("Line"), h("select", { onchange: (e) => updateSelected(t("Change line"), (x) => (x.lineWidth = Number(e.target.value))) }, [1, 2, 3, 5, 8].map((w) => h("option", { value: w, selected: w === o.lineWidth }, `${w} pt`)))));
     }
-    if (o.type === "rect" || o.type === "ellipse") {
+    if (o.type === "rect" || o.type === "ellipse" || o.type === "cloud") {
       parts.push(h("label", {}, h("input", { type: "checkbox", checked: Boolean(o.fill), onchange: (e) => { updateSelected(t("Change fill"), (x) => (x.fill = e.target.checked ? x.stroke : null)); } }), t("Filled")));
     }
-    if (o.type === "highlight") parts.push(swatches(HL_COLORS, o.color, (c) => { updateSelected(t("Change colour"), (x) => (x.color = c)); renderCtx(); }));
+    if (o.type === "highlight") {
+      parts.push(swatches(o.style ? COLORS : HL_COLORS, o.color, (c) => { updateSelected(t("Change colour"), (x) => (x.color = c)); renderCtx(); }));
+      parts.push(h("button", { type: "button", class: "secondary", onclick: () => openComment(sel.key, o.id) }, o.style === "replace" ? t("New words…") : t("Comment…")));
+    }
     if (o.type === "image") {
       parts.push(h("label", {}, t("Opacity"), h("input", { type: "range", min: 0.1, max: 1, step: 0.05, value: o.opacity ?? 1, style: { width: "110px" }, onchange: (e) => updateSelected(t("Change opacity"), (x) => (x.opacity = Number(e.target.value))) })));
       parts.push(h("span", { class: "hint" }, t("Drag a corner to resize. Hold Shift to stretch.")));
     }
-    if (["image", "text", "ink", "rect", "ellipse", "line"].includes(o.type) && state.pages.length > 1) {
+    if (["image", "text", "ink", "rect", "ellipse", "line", "cloud", "textbox"].includes(o.type) && state.pages.length > 1) {
       parts.push(h("button", { type: "button", class: "secondary", title: t("Put a copy at the same place on every other page"), onclick: () => copyToAllPages(sel.key, sel.id) }, icon("allpages", 18), t("On every page")));
     }
     if (o.type === "redact") parts.push(h("span", { class: "hint" }, t("Removed for good when you download.")));
@@ -775,17 +846,27 @@ function renderCtx() {
       parts.push(swatches(COLORS, st.draw.color, (c) => { st.draw.color = c; renderCtx(); }));
       parts.push(h("label", {}, t("Pen"), h("select", { onchange: (e) => (st.draw.width = Number(e.target.value)) }, [1, 2, 3, 5, 8, 12].map((w) => h("option", { value: w, selected: w === st.draw.width }, `${w} pt`)))));
     } else if (state.tool === "shapes") {
-      parts.push(seg([["rect", t("Rectangle"), "rect"], ["ellipse", t("Ellipse"), "ellipse"], ["line", t("Line"), "line"], ["arrow", t("Arrow"), "arrow"]], st.shape.kind, (k) => { st.shape.kind = k; renderCtx(); }, t("Shape")));
+      parts.push(seg([["rect", t("Rectangle"), "rect"], ["ellipse", t("Ellipse"), "ellipse"], ["line", t("Line"), "line"], ["arrow", t("Arrow"), "arrow"], ["cloud", t("Cloud"), "cloud"]], st.shape.kind, (k) => { st.shape.kind = k; renderCtx(); renderRail(); }, t("Shape")));
       parts.push(swatches(COLORS, st.shape.color, (c) => { st.shape.color = c; if (st.shape.fill) st.shape.fill = c; renderCtx(); }));
       parts.push(h("label", {}, t("Line"), h("select", { onchange: (e) => (st.shape.width = Number(e.target.value)) }, [1, 2, 3, 5, 8].map((w) => h("option", { value: w, selected: w === st.shape.width }, `${w} pt`)))));
-      if (st.shape.kind === "rect" || st.shape.kind === "ellipse") parts.push(h("label", {}, h("input", { type: "checkbox", checked: Boolean(st.shape.fill), onchange: (e) => (st.shape.fill = e.target.checked ? st.shape.color : "") }), t("Filled")));
+      if (["rect", "ellipse", "cloud"].includes(st.shape.kind)) parts.push(h("label", {}, h("input", { type: "checkbox", checked: Boolean(st.shape.fill), onchange: (e) => (st.shape.fill = e.target.checked ? st.shape.color : "") }), t("Filled")));
     } else if (state.tool === "highlight") {
-      parts.push(swatches(HL_COLORS, st.highlight.color, (c) => { st.highlight.color = c; renderCtx(); }));
+      const hs = st.highlight;
+      parts.push(seg(["highlight", "underline", "strike", "squiggly", "replace", "insert"].map((k) => [k, MARK_NAMES()[k], k]), hs.kind, (k) => { hs.kind = k; renderCtx(); renderRail(); }, t("Kind of mark")));
+      if (hs.kind === "highlight") parts.push(swatches(HL_COLORS, hs.color, (c) => { hs.color = c; renderCtx(); }));
+      else parts.push(swatches(COLORS, hs.colors[hs.kind], (c) => { hs.colors[hs.kind] = c; renderCtx(); }));
+    } else if (state.tool === "note") {
+      const ns = st.note;
+      parts.push(seg([["note", t("Sticky note"), "note"], ["textbox", t("Text box"), "textbox"], ["callout", t("Callout"), "callout"]], ns.kind, (k) => { ns.kind = k; renderCtx(); renderRail(); }, t("Kind of comment")));
+      if (ns.kind !== "note") parts.push(...boxControls(() => st.textbox, (patch) => { Object.assign(st.textbox, patch); renderCtx(); }));
     } else if (state.tool === "fill") {
       parts.push(...fillControls(st.fill, renderCtx, { swatches, seg, colors: COLORS }));
       parts.push(h("button", { type: "button", class: "secondary", onclick: () => togglePanel("stamp", stampDialog) }, icon("stamp", 18), t("Stamp…")));
     }
-    if (cur?.hint) parts.push(h("span", { class: "hint" }, cur.hint));
+    let hint = cur?.hint;
+    if (state.tool === "highlight") hint = { insert: t("Click between two words where new words should go."), replace: t("Drag across the words to replace, then type the new ones."), underline: t("Drag across the words to underline."), strike: t("Drag across the words to strike out."), squiggly: t("Drag across the words to mark with a wavy line.") }[st.highlight.kind] || hint;
+    if (state.tool === "note") hint = { textbox: t("Drag a box on the page, or click, then type."), callout: t("Click the spot the arrow points at, then type. Drag the box to move it.") }[st.note.kind] || hint;
+    if (hint) parts.push(h("span", { class: "hint" }, hint));
     parts.push(h("span", { class: "grow" }));
     if (state.tool === "redact") parts.push(h("button", { type: "button", class: "secondary", onclick: () => openFind(true) }, icon("search", 18), t("Find words to redact")));
     else parts.push(h("button", { type: "button", class: "ghost", title: t("Find (Ctrl+F)"), onclick: () => openFind() }, icon("search", 18), t("Find")));
@@ -990,9 +1071,21 @@ function rotateObjects(key, w, ht, delta) {
         if (o.cover) Object.assign(o.cover, rotBox(o.cover.x, o.cover.y, o.cover.w, o.cover.h, w, ht, d));
         break;
       }
-      case "rect": case "ellipse": case "whiteout":
+      case "rect": case "ellipse": case "whiteout": case "cloud":
         Object.assign(o, rotBox(o.x, o.y, o.w, o.h, w, ht, d));
         break;
+      case "textbox": { // the box keeps its shape (its words stay level); its middle and the callout's tip turn
+        const [cx, cy] = rotPoint(o.x + o.w / 2, o.y + o.h / 2, w, ht, d);
+        o.x = cx - o.w / 2; o.y = cy - o.h / 2;
+        if (o.callout) { const [tx, ty] = rotPoint(o.callout.x, o.callout.y, w, ht, d); o.callout = { x: tx, y: ty }; }
+        break;
+      }
+      case "caret": {
+        const half = (o.bottom - o.top) / 2;
+        const [cx, cy] = rotPoint(o.x, o.top + half, w, ht, d);
+        o.x = cx; o.top = cy - half; o.bottom = cy + half;
+        break;
+      }
       case "redact":
         if (o.quads) o.quads = o.quads.map((q) => rotQuad(q, w, ht, d));
         else Object.assign(o, rotBox(o.x, o.y, o.w, o.h, w, ht, d));
@@ -1087,6 +1180,28 @@ function updateFindCount() {
   const n = search.hits.length;
   $("#findCount").textContent = search.query.trim().length < 2 ? "" : n ? t("{i} of {n}", { i: search.current + 1, n }) : t("No matches");
   $("#findRedact").disabled = !n;
+  $("#findHighlight").disabled = !n;
+}
+
+// Every match gets the mark the Highlight tool has now (a highlight, unless another kind was picked).
+function highlightAllHits() {
+  const hits = search.hits;
+  if (!hits.length) return;
+  const hs = state.style.highlight;
+  const kind = ["underline", "strike", "squiggly"].includes(hs.kind) ? hs.kind : "highlight";
+  const color = kind === "highlight" ? hs.color : hs.colors[kind];
+  const keys = [...new Set(hits.map((x) => x.key))];
+  const before = Object.fromEntries(keys.map((k) => [k, clone(state.objects[k] || [])]));
+  const now = Date.now();
+  for (const hit of hits) (state.objects[hit.key] ||= []).push({ id: uid(), type: "highlight", style: kind === "highlight" ? "" : kind, quads: hit.quads, color, created: now });
+  const after = Object.fromEntries(keys.map((k) => [k, clone(state.objects[k])]));
+  history.push({
+    label: t("Highlight matches"),
+    undo: () => keys.forEach((k) => setObjects(k, clone(before[k]))),
+    redo: () => keys.forEach((k) => setObjects(k, clone(after[k]))),
+  });
+  keys.forEach((k) => emit("objects", k));
+  toast(tn(hits.length, "{n} match marked.", "{n} matches marked."), "ok");
 }
 
 function focusHit() {
@@ -1924,6 +2039,7 @@ function wireTopbar() {
   $("#findPrev").onclick = () => stepHit(-1);
   $("#findClose").onclick = closeFind;
   $("#findRedact").onclick = redactAllHits;
+  $("#findHighlight").onclick = highlightAllHits;
 }
 
 async function doUndo() { finishEdit(); await history.undo(); }
@@ -2036,6 +2152,7 @@ function init() {
       updateReadingBar();
     }
     if (what === "zoom" || what === "view-options") renderStatus();
+    if (what === "hidecomments") renderRail();
     if (what === "selection" || what === "editing") renderCtx();
     if (what === "objects" && state.selection?.key === detail) renderCtx();
     if (what === "set-tool") setTool(detail);

@@ -2,6 +2,7 @@
 // Anchor PDF engine: everything that reads or writes PDF bytes.
 // It runs inside a Web Worker in the browser (see worker.js) and in Node for the tests.
 // Nothing here talks to the network: files only ever come from, and go back to, the user.
+import { cloudSegments, caretBox } from "./geom.js";
 
 export const FONT_FILES = {
   sans: "LiberationSans-Regular.ttf",
@@ -202,11 +203,21 @@ export function createEngine(mupdf, host) {
     pix.clear(255);
     const dev = new mupdf.DrawDevice(mupdf.Matrix.identity, pix);
     const m = mupdf.Matrix.concat(mupdf.Matrix.translate(-b[0], -b[1]), mupdf.Matrix.scale(scale, scale));
-    if (opts.widgets === false) {
-      page.runPageContents(dev, m);
-      page.runPageAnnots(dev, m);
-    } else {
-      page.run(dev, m);
+    // Comments of the file that the user deleted (not saved yet) stay off the screen.
+    const hide = opts.hide?.length ? page.getAnnotations().filter((a, i) => opts.hide.includes(i)) : [];
+    for (const a of hide) a.setHiddenForEditing(true);
+    try {
+      if (opts.annots === false) { // "Hide comments": the page and its form fields only
+        page.runPageContents(dev, m);
+        if (opts.widgets !== false) page.runPageWidgets(dev, m);
+      } else if (opts.widgets === false) {
+        page.runPageContents(dev, m);
+        page.runPageAnnots(dev, m);
+      } else {
+        page.run(dev, m);
+      }
+    } finally {
+      for (const a of hide) a.setHiddenForEditing(false);
     }
     dev.close();
     const pixels = new Uint8ClampedArray(pix.getPixels());
@@ -590,6 +601,163 @@ export function createEngine(mupdf, host) {
     return list.map((i) => doc.loadPage(i).toStructuredText("preserve-whitespace").asText()).join("\n\f");
   }
 
+  /* ---------- comments ---------- */
+
+  const NOT_COMMENTS = new Set(["Popup", "Link", "Widget", "Redact"]);
+  const TEXT_MARKUP = new Set(["Highlight", "Underline", "StrikeOut", "Squiggly"]);
+  const tryGet = (fn, fallback = null) => { try { return fn() ?? fallback; } catch { return fallback; } };
+
+  // The words under highlight quads (each quad: upper-left, upper-right, lower-left, lower-right corners).
+  function textUnder(st, quads) {
+    const boxes = (quads || []).map((q) => [Math.min(q[0], q[2], q[4], q[6]), Math.min(q[1], q[3], q[5], q[7]), Math.max(q[0], q[2], q[4], q[6]), Math.max(q[1], q[3], q[5], q[7])]);
+    if (!boxes.length) return "";
+    let out = "", line = "";
+    st.walk({
+      beginLine() { line = ""; },
+      onChar(c, origin, font, size, q) {
+        const cx = (q[0] + q[2] + q[4] + q[6]) / 4, cy = (q[1] + q[3] + q[5] + q[7]) / 4;
+        if (boxes.some((b) => cx >= b[0] && cx <= b[2] && cy >= b[1] && cy <= b[3])) line += c;
+      },
+      endLine() { if (line.trim()) out += (out ? " " : "") + line.trim(); },
+    });
+    return out.replace(/\s+/g, " ").trim();
+  }
+
+  // The comments a file already has, page by page: what they are, who wrote them, when, and where.
+  // `i` is the comment's place in the page's list of annotations (render and build use the same list).
+  function annots(id) {
+    const { doc } = entry(id);
+    const out = [];
+    for (let p = 0, n = doc.countPages(); p < n; p++) {
+      const page = doc.loadPage(p);
+      const list = page.getAnnotations();
+      if (!list.length) continue;
+      const nums = list.map((a) => tryGet(() => a.getObject().asIndirect(), -1));
+      let st = null;
+      list.forEach((a, i) => {
+        const type = tryGet(() => a.getType(), "");
+        if (!type || NOT_COMMENTS.has(type)) return;
+        const date = tryGet(() => a.getModificationDate()) || tryGet(() => a.getCreationDate());
+        const item = {
+          page: p, i, type,
+          intent: tryGet(() => a.getIntent(), ""),
+          contents: tryGet(() => a.getContents(), ""),
+          author: tryGet(() => a.getAuthor(), ""),
+          date: date && Number.isFinite(date.getTime()) ? date.getTime() : null,
+          rect: tryGet(() => a.getBounds(), [0, 0, 0, 0]),
+          color: tryGet(() => a.getColor(), []),
+          hidden: (tryGet(() => a.getFlags(), 0) & 2) !== 0,
+        };
+        const irt = tryGet(() => a.getObject().get("IRT"));
+        if (irt && irt.isIndirect()) item.irt = nums.indexOf(irt.asIndirect());
+        if (TEXT_MARKUP.has(type)) {
+          st ??= page.toStructuredText("preserve-whitespace");
+          item.marked = textUnder(st, tryGet(() => a.getQuadPoints(), []));
+        }
+        out.push(item);
+      });
+    }
+    return out;
+  }
+
+  // The words under each of several highlights on one page.
+  function markedText(id, index, list) {
+    const st = entry(id).doc.loadPage(index).toStructuredText("preserve-whitespace");
+    return list.map((quads) => textUnder(st, quads));
+  }
+
+  // Where an insertion goes: the nearest gap between two letters on the line at `pt`.
+  function caretAt(id, index, pt) {
+    const st = entry(id).doc.loadPage(index).toStructuredText("preserve-whitespace");
+    let best = null;
+    st.walk({
+      onChar(c, origin, font, size, q) {
+        const y0 = Math.min(q[1], q[3]), y1 = Math.max(q[5], q[7]);
+        if (pt[1] < y0 - 2 || pt[1] > y1 + 2) return;
+        for (const x of [Math.min(q[0], q[4]), Math.max(q[2], q[6])]) {
+          const d = Math.abs(x - pt[0]);
+          if (d < 30 && (!best || d < best.d)) best = { d, x, top: y0, bottom: y1 };
+        }
+      },
+    });
+    return best && { x: best.x, top: best.top, bottom: best.bottom };
+  }
+
+  // A summary of the comments as a new PDF. The app sends finished lines (translated, dates written out):
+  // { title, sub, groups: [{ heading, items: [{ kind, who, color, quote, text }] }], footer: "{n}/{total}" }
+  async function commentSummary(spec) {
+    const doc = new mupdf.PDFDocument();
+    const W = 595.28, H = 841.89, M = 56, BOTTOM = H - 64, WIDTH = W - 2 * M;
+    const ink = [0.11, 0.11, 0.13], grey = [0.38, 0.39, 0.42], rule = [0.82, 0.82, 0.85];
+    const sheets = [];
+    let cb = null, y = 0;
+    const newPage = () => {
+      doc.insertPage(-1, doc.addPage([0, 0, W, H], 0, doc.newDictionary(), ""));
+      const page = doc.loadPage(doc.countPages() - 1);
+      cb = contentBuilder(doc, page);
+      sheets.push(cb);
+      y = M;
+    };
+    const wrap = async (str, key, size, width) => {
+      const lines = [];
+      for (const para of String(str || "").split(/\r?\n/)) {
+        let line = "";
+        for (const word of para.split(/\s+/).filter(Boolean)) {
+          const next = line ? line + " " + word : word;
+          if (!line || (await measure(key, next, size)) <= width) { line = next; continue; }
+          lines.push(line);
+          line = word;
+        }
+        lines.push(line);
+      }
+      return lines;
+    };
+    const room = (need) => { if (!cb || y + need > BOTTOM) newPage(); };
+    const write = async (lines, key, size, color, x = M, lh = 1.35) => {
+      for (const ln of lines) {
+        room(size * lh);
+        y += size * lh;
+        if (ln) await drawText(doc, cb, { x, y: y - size * 0.3, size, font: key, color, lines: [ln] });
+      }
+    };
+    newPage();
+    await write(await wrap(spec.title, "sans-bold", 16, WIDTH), "sans-bold", 16, ink);
+    await write(await wrap(spec.sub, "sans", 9, WIDTH), "sans", 9, grey);
+    y += 10;
+    for (const g of spec.groups || []) {
+      room(60);
+      y += 12;
+      await write([g.heading], "sans-bold", 11.5, ink);
+      cb.ops.push(`q ${rgb(rule)} RG 0.6 w ${num(M)} ${num(y + 4)} m ${num(W - M)} ${num(y + 4)} l S Q`);
+      y += 8;
+      for (const it of g.items) {
+        const quote = it.quote ? await wrap(`“${it.quote}”`, "sans", 9.5, WIDTH - 14) : [];
+        const text = it.text ? await wrap(it.text, "sans", 10, WIDTH - 14) : [];
+        room(20 + Math.min(3, quote.length + text.length) * 13);
+        // a square in the comment's colour, its kind in bold, then who and when
+        y += 13;
+        const c = it.color && it.color.length === 3 ? it.color : grey;
+        cb.ops.push(`q ${rgb(c)} rg ${num(M)} ${num(y - 8.5)} 7 7 re f Q`);
+        await drawText(doc, cb, { x: M + 12, y: y - 1.5, size: 9.5, font: "sans-bold", color: ink, lines: [it.kind] });
+        if (it.who) await drawText(doc, cb, { x: M + 12 + (await measure("sans-bold", it.kind, 9.5)) + 8, y: y - 1.5, size: 9, font: "sans", color: grey, lines: [it.who] });
+        await write(quote, "sans", 9.5, grey, M + 14);
+        await write(text, "sans", 10, ink, M + 14);
+        y += 7;
+      }
+    }
+    if (!(spec.groups || []).length && spec.empty) await write([spec.empty], "sans", 10, grey);
+    const total = sheets.length;
+    for (let k = 0; k < total; k++) {
+      const label = (spec.footer || "{n}/{total}").replace("{n}", String(k + 1)).replace("{total}", String(total));
+      const tw = await measure("sans", label, 8);
+      await drawText(doc, sheets[k], { x: (W - tw) / 2, y: H - 30, size: 8, font: "sans", color: grey, lines: [label] });
+      sheets[k].finish();
+    }
+    if (spec.title) doc.setMetaData("info:Title", spec.title);
+    doc.setMetaData("info:Producer", PRODUCER);
+    return new Uint8Array(doc.saveToBuffer("compress,garbage").asUint8Array());
+  }
+
   /* ---------- forms ---------- */
 
   function widgetInfo(w, i) {
@@ -928,6 +1096,18 @@ export function createEngine(mupdf, host) {
         ops.push(`${shape} ${fill && stroke ? "B" : fill ? "f" : "S"}`, "Q");
         break;
       }
+      case "cloud": {
+        if (!o.fill && !o.stroke) break;
+        ops.push("q 1 J 1 j");
+        if (o.opacity != null && o.opacity < 1) ops.push(`/${cb.gs(o.opacity)} gs`);
+        if (o.fill) ops.push(`${rgb(o.fill)} rg`);
+        if (o.stroke) ops.push(`${rgb(o.stroke)} RG ${num(o.lineWidth || 1)} w`);
+        const segs = cloudSegments(o.x, o.y, o.w, o.h);
+        const p = [`${num(segs[0][0])} ${num(segs[0][1])} m`];
+        for (const g of segs) p.push(`${num(g[2])} ${num(g[3])} ${num(g[4])} ${num(g[5])} ${num(g[6])} ${num(g[7])} c`);
+        ops.push(`${p.join(" ")} h ${o.fill && o.stroke ? "B" : o.fill ? "f" : "S"}`, "Q");
+        break;
+      }
       case "line": {
         const lw = o.lineWidth || 2;
         ops.push("q 1 J 1 j");
@@ -985,12 +1165,54 @@ export function createEngine(mupdf, host) {
     annot.setModificationDate(Number.isFinite(o.modified) ? new Date(o.modified) : made);
   }
 
-  function highlight(page, o) {
-    const annot = page.createAnnotation(o.style === "underline" ? "Underline" : o.style === "strike" ? "StrikeOut" : "Highlight");
+  const MARKUP = { underline: "Underline", strike: "StrikeOut", squiggly: "Squiggly", replace: "StrikeOut" };
+
+  function highlight(doc, page, o) {
+    const annot = page.createAnnotation(MARKUP[o.style] || "Highlight");
     annot.setQuadPoints(o.quads);
     annot.setColor(o.color || [1, 0.85, 0.1]);
     if (o.opacity != null) annot.setOpacity(o.opacity);
-    annot.setAuthor("Anchor PDF");
+    annot.setAuthor(o.author || "Anchor PDF");
+    if (o.text && o.style !== "replace") annot.setContents(o.text);
+    dateComment(annot, o);
+    annot.update();
+    if (o.style !== "replace") return;
+    // Replace text, written the way Acrobat and Foxit write it: a caret with the new words after the last
+    // struck-out word, and the strike-out grouped under that caret.
+    const q = o.quads[o.quads.length - 1];
+    const c = caret(page, { x: Math.max(q[0], q[2], q[4], q[6]), top: Math.min(q[1], q[3], q[5], q[7]), bottom: Math.max(q[1], q[3], q[5], q[7]), text: o.text, color: o.color, author: o.author, created: o.created, modified: o.modified });
+    const so = annot.getObject();
+    so.put("IRT", c.getObject());
+    so.put("RT", doc.newName("Group"));
+    so.put("IT", doc.newName("StrikeOutTextEdit"));
+  }
+
+  // Insert text: a caret (^) where the words go in, holding those words.
+  function caret(page, o) {
+    const annot = page.createAnnotation("Caret");
+    annot.setRect(caretBox(o.x, o.top, o.bottom));
+    annot.setContents(o.text || "");
+    annot.setColor(o.color || [0.11, 0.3, 0.85]);
+    annot.setAuthor(o.author || "Anchor PDF");
+    dateComment(annot, o);
+    annot.update();
+    return annot;
+  }
+
+  // A text box, or a callout when it has a line to the spot it points at. Other apps can still edit both.
+  function freetext(page, o) {
+    const annot = page.createAnnotation("FreeText");
+    annot.setRect([o.x, o.y, o.x + o.w, o.y + o.h]);
+    annot.setContents(o.text || "");
+    annot.setDefaultAppearance("Helv", o.size || 12, o.color || [0, 0, 0]);
+    annot.setColor(o.fill || []);
+    if (o.callout) {
+      annot.setIntent("FreeTextCallout");
+      annot.setCalloutLine(o.callout);
+      annot.setCalloutStyle("OpenArrow");
+    }
+    annot.setBorderWidth(o.border ?? 1);
+    annot.setAuthor(o.author || "Anchor PDF");
     dateComment(annot, o);
     annot.update();
   }
@@ -1005,8 +1227,34 @@ export function createEngine(mupdf, host) {
     annot.update();
   }
 
+  // Removes comments that were already in the file, by their place in the page's list of annotations,
+  // with their pop-ups and the replies to them.
+  function deleteAnnots(page, indexes) {
+    const list = page.getAnnotations();
+    const nums = new Set(indexes.map((i) => list[i]).filter(Boolean).map((a) => a.getObject().asIndirect()));
+    for (const a of list) {
+      const irt = a.getObject().get("IRT");
+      if (irt && irt.isIndirect() && nums.has(irt.asIndirect())) nums.add(a.getObject().asIndirect());
+    }
+    for (const a of list) {
+      const pop = a.getObject().get("Popup");
+      if (nums.has(a.getObject().asIndirect()) && pop && pop.isIndirect()) nums.add(pop.asIndirect());
+    }
+    // one at a time: a deletion invalidates the other handles of the page's list
+    for (let k = 0; k < 500; k++) {
+      const a = page.getAnnotations().find((x) => nums.has(x.getObject().asIndirect()));
+      if (!a) break;
+      page.deleteAnnotation(a);
+    }
+    // pop-ups are not in that list: take them out of /Annots directly
+    const arr = page.getObject().get("Annots");
+    if (arr.isArray()) for (let k = arr.length - 1; k >= 0; k--) if (arr.get(k).isIndirect() && nums.has(arr.get(k).asIndirect())) arr.delete(k);
+  }
+
   // Applies everything the user added to one page of `doc`.
   async function applyObjects(doc, index, objs) {
+    const gone = objs.filter((o) => o.type === "delannot").map((o) => o.i);
+    if (gone.length) deleteAnnots(doc.loadPage(index), gone);
     const page = doc.loadPage(index);
     const textOnly = objs.filter((o) => o.type === "redact" && o.mode === "text");
     const full = objs.filter((o) => o.type === "redact" && o.mode !== "text");
@@ -1021,8 +1269,10 @@ export function createEngine(mupdf, host) {
     cb.finish();
     const p3 = doc.loadPage(index);
     for (const o of objs) {
-      if (o.type === "highlight") highlight(p3, o);
+      if (o.type === "highlight") highlight(doc, p3, o);
       if (o.type === "note") note(p3, o);
+      if (o.type === "caret") caret(p3, o);
+      if (o.type === "freetext") freetext(p3, o);
     }
     p3.update();
   }
@@ -1724,6 +1974,61 @@ export function createEngine(mupdf, host) {
     return new mupdf.PDFDocument(doc.saveToBuffer("encrypt=none"));
   }
 
+  // graftPage copies a page without its annotations. This puts the comments (with their pop-ups and
+  // replies) back on the copy, and the form fields when the whole form comes along (graftForms).
+  // Each comment is copied key by key: grafting it whole would also copy its old page (/P), and with that
+  // page the whole page tree of the source.
+  function copyAnnots(out, map, src, srcIndex, outIndex, withWidgets) {
+    const arr = src.findPage(srcIndex).get("Annots");
+    if (!arr.isArray() || !arr.length) return;
+    const op = out.findPage(outIndex);
+    const list = [];
+    arr.forEach((a) => {
+      const type = nameOf(a.get("Subtype"));
+      if (!type || type === "Link" || (type === "Widget" && !withWidgets)) return;
+      list.push({ a, type, num: a.isIndirect() ? a.asIndirect() : 0 });
+    });
+    if (!list.length) return;
+    const refs = new Map();
+    for (const it of list) {
+      if (it.type === "Widget") it.ref = map.graftObject(it.a); // the same object as the field graftForms copies
+      else it.ref = out.addObject(out.newDictionary());
+      if (it.num) refs.set(it.num, it.ref);
+    }
+    const annots = out.newArray();
+    for (const it of list) {
+      if (it.type !== "Widget") {
+        it.a.forEach((v, k) => {
+          if (k === "P" || k === "StructParent") return;
+          if (v.isIndirect() && refs.has(v.asIndirect())) return it.ref.put(k, refs.get(v.asIndirect()));
+          if ((k === "IRT" || k === "Popup" || k === "Parent") && v.isIndirect()) return; // on another page
+          it.ref.put(k, map.graftObject(v));
+        });
+      }
+      it.ref.put("P", op);
+      annots.push(it.ref);
+    }
+    op.put("Annots", annots);
+  }
+
+  // Links are made again on the copy: one to a page that is still in the file points to its new place,
+  // one to a page that was left out is dropped.
+  function copyLinks(out, src, srcIndex, outIndex, placeOf) {
+    let links;
+    try { links = src.loadPage(srcIndex).getLinks(); } catch { return; }
+    if (!links.length) return;
+    const page = out.loadPage(outIndex);
+    for (const l of links) {
+      try {
+        if (l.isExternal()) { if (l.getURI()) page.createLink(l.getBounds(), l.getURI()); continue; }
+        const d = src.resolveLinkDestination(l);
+        const to = placeOf(d.page);
+        if (to < 0) continue;
+        page.createLink(l.getBounds(), out.formatLinkURI({ ...d, chapter: 0, page: to }));
+      } catch { /* a link that cannot be read is left out */ }
+    }
+  }
+
   // Copies the interactive form of every source whose pages are all included.
   function graftForms(out, used) {
     const fields = [];
@@ -1762,6 +2067,14 @@ export function createEngine(mupdf, host) {
         u.map.graftPage(-1, entry(p.src).doc, p.index);
         u.pages.add(p.index);
         if (i % 20 === 0) onProgress({ step: "pages", done: i, total: spec.pages.length });
+      });
+      const first = new Map(); // "source:page" -> its first place in the new file
+      spec.pages.forEach((p, i) => { const k = `${p.src}:${p.index}`; if (!first.has(k)) first.set(k, i); });
+      spec.pages.forEach((p, i) => {
+        const doc = entry(p.src).doc;
+        const whole = used.get(p.src).pages.size === doc.countPages();
+        copyAnnots(out, used.get(p.src).map, doc, p.index, i, whole && first.get(`${p.src}:${p.index}`) === i);
+        copyLinks(out, doc, p.index, i, (n) => first.get(`${p.src}:${n}`) ?? -1);
       });
       graftForms(out, used);
     }
@@ -1895,6 +2208,7 @@ export function createEngine(mupdf, host) {
   return {
     open, unlock, openImage, blank, close, info: docInfo,
     render, renderPng, lines, words, slidesData, prepareSignature, signatures, signatureData, rangeDigest, selection, search, text, outline, links, props,
+    annots, markedText, caretAt, commentSummary,
     inspect, findPersonal,
     widgets, setWidget, rotate, duplicatePage, cropPage, setCropBox, resetForm, setWidgets,
     registerImage, measure, addTextLayer,

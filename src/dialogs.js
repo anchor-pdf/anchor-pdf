@@ -9,7 +9,7 @@ import { ensureFont, cssFamily } from "./fonts.js";
 import { startPlacing, scrollToPage } from "./viewer.js";
 import { compactRanges, selectedKeys } from "./organize.js";
 
-export const APP_VERSION = "1.18.0";
+export const APP_VERSION = "1.19.0";
 // where people without a GitHub account can write (help, support, privacy questions)
 export const SUPPORT_EMAIL = "support@fairdocks.com";
 export const SOURCE_URL = "https://github.com/anchor-pdf/anchor-pdf";

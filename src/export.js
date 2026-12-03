@@ -4,10 +4,17 @@ import { state } from "./state.js";
 import { call } from "./rpc.js";
 import { hexToRgb } from "./util.js";
 import { ensureFont, baselineRatio, fontKey } from "./fonts.js";
+import { calloutLine } from "./geom.js";
+
+// The name written on new comments (other apps show it as the author); empty: "Anchor PDF".
+const AUTHOR_KEY = "anchor-pdf:comment-author";
+export const commentAuthor = () => { try { return localStorage.getItem(AUTHOR_KEY) || ""; } catch { return ""; } };
+export const setCommentAuthor = (v) => { try { v ? localStorage.setItem(AUTHOR_KEY, v) : localStorage.removeItem(AUTHOR_KEY); } catch { /* private mode */ } };
 
 // Converts the on-screen objects of one page into engine objects (PDF page space, points).
 async function pageObjects(list) {
   const out = [];
+  const author = commentAuthor() || undefined;
   for (const o of list || []) {
     switch (o.type) {
       case "text":
@@ -53,10 +60,26 @@ async function pageObjects(list) {
         out.push(o.quads ? { type: "redact", mode: "all", quads: o.quads } : { type: "redact", mode: "all", x: o.x, y: o.y, w: o.w, h: o.h });
         break;
       case "highlight":
-        out.push({ type: "highlight", quads: o.quads, color: hexToRgb(o.color), style: o.style === "underline" ? "underline" : o.style === "strike" ? "strike" : "highlight", created: o.created, modified: o.modified });
+        out.push({ type: "highlight", quads: o.quads, color: hexToRgb(o.color), style: ["underline", "strike", "squiggly", "replace"].includes(o.style) ? o.style : "highlight", text: o.text || "", author, created: o.created, modified: o.modified });
         break;
       case "note":
-        out.push({ type: "note", x: o.x, y: o.y, text: o.text || "", created: o.created, modified: o.modified });
+        out.push({ type: "note", x: o.x, y: o.y, text: o.text || "", author, created: o.created, modified: o.modified });
+        break;
+      case "caret":
+        out.push({ type: "caret", x: o.x, top: o.top, bottom: o.bottom, text: o.text || "", color: hexToRgb(o.color || "#1d4ed8"), author, created: o.created, modified: o.modified });
+        break;
+      case "textbox":
+        if (!o.text && !o.callout) break;
+        out.push({
+          type: "freetext", x: o.x, y: o.y, w: o.w, h: o.h, text: o.text || "", size: o.size || 12, color: hexToRgb(o.color || "#111111"),
+          fill: o.fill ? hexToRgb(o.fill) : null, border: o.border ?? 1, callout: o.callout ? calloutLine(o, o.callout) : null, author, created: o.created, modified: o.modified,
+        });
+        break;
+      case "cloud":
+        out.push({ type: "cloud", x: o.x, y: o.y, w: o.w, h: o.h, stroke: o.stroke ? hexToRgb(o.stroke) : null, fill: o.fill ? hexToRgb(o.fill) : null, lineWidth: o.lineWidth });
+        break;
+      case "delannot":
+        out.push({ type: "delannot", i: o.i });
         break;
       default:
         break;

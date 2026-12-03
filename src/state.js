@@ -15,10 +15,15 @@ export const state = {
     text: { family: "sans", bold: false, size: 12, color: "#111111" },
     draw: { color: "#1d4ed8", width: 2 },
     shape: { kind: "rect", color: "#d32f2f", width: 2, fill: "" },
-    highlight: { color: "#ffd400" },
+    // kind: highlight | underline | strike | squiggly | replace | insert; each kind keeps its own colour
+    highlight: { kind: "highlight", color: "#ffd400", colors: { underline: "#0b7a3e", strike: "#d32f2f", squiggly: "#d32f2f", replace: "#1d4ed8", insert: "#1d4ed8" } },
+    // the Comment tool: a sticky note, a text box or a callout
+    note: { kind: "note" },
+    textbox: { color: "#d32f2f", fill: "", size: 12, border: 1 },
     fill: { kind: "check", size: 14, color: "#111111", dateFmt: "short" },
   },
   selection: null, // { key, id }
+  hideComments: false, // "Hide comments": on screen only, the file keeps them
   zoom: 1,
   fit: "width",
   currentPage: 0,

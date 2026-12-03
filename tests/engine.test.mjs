@@ -309,5 +309,64 @@ check(pngs[0][1] === 0x50, "page to PNG");
   check(!engine.text(wd.id, [0]).includes("Line 2:") && engine.text(wd.id, [0]).includes("Line 3:"), "white-out removes the text under it, and only that");
 }
 
+
+// Comments (1.19): reading the file's own comments, hiding and deleting them, the new comment kinds,
+// keeping comments and links when pages are reordered, and the summary
+{
+  const c = engine.open(read("commented.pdf"), "commented.pdf");
+  const list = engine.annots(c.id);
+  const note = list.find((a) => a.type === "Text" && a.irt == null), reply = list.find((a) => a.irt != null), hl = list.find((a) => a.type === "Highlight");
+  check(list.length === 4 && note?.author === "Reviewer" && reply?.contents === "Agreed." && reply.irt === note.i, `the file's comments are listed with their replies: ${list.map((a) => a.type).join(", ")}`);
+  check(hl?.marked === "fifth day" && hl.contents === "Is the fifth day right?", `a highlight comes with the words under it: "${hl?.marked}"`);
+  check(note.date === Date.UTC(2026, 10, 20, 9, 30), "the date of a comment is read");
+  const ink = (r) => { let n = 0; for (let i = 0; i < r.pixels.length; i += 4) if (r.pixels[i] < 200 || r.pixels[i + 2] < 120) n++; return n; };
+  const all = ink(engine.render(c.id, 0, 1)), noHl = ink(engine.render(c.id, 0, 1, { hide: [hl.i] })), none = ink(engine.render(c.id, 0, 1, { annots: false }));
+  check(all > noHl && noHl > none, `a deleted comment and "Hide comments" leave the screen (${all} > ${noHl} > ${none} dark pixels)`);
+  check(ink(engine.render(c.id, 0, 1)) === all, "hiding is only for that one drawing");
+  const at = engine.caretAt(c.id, 0, [200, 76]);
+  check(at && Math.abs(at.x - 198.7) < 1 && at.bottom > at.top, `an insertion snaps to the gap between two letters (x ${at?.x.toFixed(1)})`);
+  check(engine.markedText(c.id, 0, [[[72, 68, 160, 68, 72, 86, 160, 86]]])[0].startsWith("The tenant"), "the words under a highlight of the app");
+  const objs = [
+    { type: "delannot", i: note.i },
+    { type: "highlight", style: "squiggly", quads: [[72, 70, 200, 70, 72, 84, 200, 84]], color: [0.8, 0.1, 0.1], text: "wavy" },
+    { type: "highlight", style: "replace", quads: [[72, 86, 150, 86, 72, 100, 150, 100]], color: [0.1, 0.3, 0.9], text: "new words" },
+    { type: "caret", x: 300, top: 70, bottom: 84, text: "insert me" },
+    { type: "freetext", x: 100, y: 300, w: 200, h: 60, text: "A text box with ș ğ ł", size: 12, color: [0.8, 0.1, 0.1], fill: [1, 1, 0.8], border: 1 },
+    { type: "freetext", x: 350, y: 400, w: 160, h: 40, text: "A callout", size: 11, color: [0.8, 0.1, 0.1], fill: null, border: 1, callout: [[250, 500], [336, 420], [350, 420]] },
+    { type: "cloud", x: 100, y: 600, w: 200, h: 100, stroke: [0.8, 0.1, 0.1], fill: null, lineWidth: 2 },
+  ];
+  const built = await engine.build({ pages: [{ src: c.id, index: 0, key: "c0" }, { src: c.id, index: 1, key: "c1" }], objects: { c0: objs } });
+  save("comments.pdf", built.bytes);
+  const out = new mupdf.PDFDocument(built.bytes);
+  const got = out.loadPage(0).getAnnotations().map((a) => a.getType());
+  check(JSON.stringify(got) === JSON.stringify(["Highlight", "Squiggly", "StrikeOut", "Caret", "Caret", "FreeText", "FreeText"]), `the note and its reply are gone, the new comments are real annotations: ${got.join(", ")}`);
+  const strike = out.loadPage(0).getAnnotations().find((a) => a.getType() === "StrikeOut").getObject();
+  const caretFor = out.loadPage(0).getAnnotations().find((a) => a.getContents() === "new words");
+  check(strike.get("RT").toString() === "/Group" && strike.get("IT").toString() === "/StrikeOutTextEdit" && strike.get("IRT").asIndirect() === caretFor.getObject().asIndirect(), "Replace text is a caret with the new words and the strike-out grouped under it");
+  const callout = out.loadPage(0).getAnnotations().filter((a) => a.getType() === "FreeText")[1];
+  check(callout.getIntent() === "FreeTextCallout" && callout.getCalloutLine()?.length === 3, "a callout keeps its line");
+  check(engine.text(engine.open(built.bytes, "x.pdf").id, [0]).includes("tenant"), "the page text is untouched");
+  // reorder: comments (pop-ups, replies) and links come along; a link to a page that is left out goes
+  const r = await engine.build({ pages: [{ src: c.id, index: 1, key: "r1" }, { src: c.id, index: 0, key: "r0" }], objects: { r0: [{ type: "delannot", i: hl.i }] } });
+  const rl = engine.annots(engine.open(r.bytes, "r.pdf").id);
+  check(rl.length === 3 && rl[0].type === "FreeText" && rl.filter((a) => a.page === 1).length === 2 && rl.find((a) => a.irt != null), `reordered pages keep their comments and replies, minus the deleted one: ${rl.map((a) => a.page + ":" + a.type).join(", ")}`);
+  const rp = new mupdf.PDFDocument(r.bytes);
+  check(rp.findPage(1).get("Annots").length === 4 && rp.countObjects() < 40, `no copy of the old page comes along (${rp.countObjects()} objects)`);
+  const nav = engine.open(read("nav.pdf"), "nav.pdf");
+  const rev = engine.open((await engine.build({ pages: [3, 2, 1, 0].map((i) => ({ src: nav.id, index: i, key: "n" + i })) })).bytes, "rev.pdf");
+  const ln = engine.links(rev.id, 3);
+  check(ln.length === 2 && ln.find((l) => !l.uri)?.page === 1 && ln.find((l) => l.uri === "https://example.com/"), `links survive a new page order and point to the page's new place: ${JSON.stringify(ln.map((l) => l.uri || l.page))}`);
+  const cut = engine.open((await engine.build({ pages: [{ src: nav.id, index: 0, key: "x0" }, { src: nav.id, index: 1, key: "x1" }] })).bytes, "cut.pdf");
+  check(engine.links(cut.id, 0).length === 1, "a link to a page that was left out is dropped");
+  // the summary
+  const sum = await engine.commentSummary({ title: "Comments on commented.pdf", sub: "4 comments", footer: "{n}/{total}", groups: [
+    { heading: "Page 1", items: [{ kind: "Highlight", who: "Reviewer", color: [1, 0.85, 0.1], quote: "fifth day", text: "Is the fifth day right?" }, { kind: "Comment", who: "Reviewer", text: "Long. ".repeat(900) }] },
+  ] });
+  save("summary.pdf", sum);
+  const sd = engine.open(sum, "summary.pdf");
+  const st = engine.text(sd.id);
+  check(engine.info(sd.id).pages.length >= 2 && st.includes("“fifth day”") && st.includes("Is the fifth day right?") && st.includes("1/") , `the summary lists the comments over ${engine.info(sd.id).pages.length} pages, numbered`);
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
 process.exit(failures ? 1 : 0);
