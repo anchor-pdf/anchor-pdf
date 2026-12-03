@@ -205,12 +205,14 @@ export function createEngine(mupdf, host) {
   function render(id, index, scale, opts = {}) {
     const page = entry(id).doc.loadPage(index);
     const b = page.getBounds();
-    const w = Math.max(1, Math.ceil((b[2] - b[0]) * scale));
-    const h = Math.max(1, Math.ceil((b[3] - b[1]) * scale));
+    // opts.clip: only that part of the page ({ x, y, w, h } in points from its top left), e.g. for the loupe
+    const c = opts.clip || { x: 0, y: 0, w: b[2] - b[0], h: b[3] - b[1] };
+    const w = Math.max(1, Math.ceil(c.w * scale));
+    const h = Math.max(1, Math.ceil(c.h * scale));
     const pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, w, h], true);
     pix.clear(255);
     const dev = new mupdf.DrawDevice(mupdf.Matrix.identity, pix);
-    const m = mupdf.Matrix.concat(mupdf.Matrix.translate(-b[0], -b[1]), mupdf.Matrix.scale(scale, scale));
+    const m = mupdf.Matrix.concat(mupdf.Matrix.translate(-b[0] - c.x, -b[1] - c.y), mupdf.Matrix.scale(scale, scale));
     // Comments of the file that the user deleted (not saved yet) stay off the screen, and so do replies:
     // like other PDF apps, a reply shows in the Comments panel with its comment, not as a note of its own.
     const hide = page.getAnnotations().filter((a, i) => opts.hide?.includes(i) || isReply(a));
@@ -1651,6 +1653,66 @@ export function createEngine(mupdf, host) {
     return res;
   }
 
+  /* ---------- word count and page transitions ---------- */
+
+  // Words and characters of some pages (all when `indexes` is empty), for Word count.
+  function textStats(id, indexes) {
+    const { doc } = entry(id);
+    const list = indexes && indexes.length ? indexes : [...Array(doc.countPages()).keys()];
+    let words = 0, chars = 0, withSpaces = 0;
+    for (const i of list) {
+      const s = doc.loadPage(i).toStructuredText("preserve-whitespace").asText();
+      words += (s.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’.\-]*/gu) || []).length;
+      chars += [...s.replace(/\s+/g, "")].length;
+      withSpaces += [...s.replace(/\s+/g, " ").trim()].length;
+    }
+    return { words, chars, withSpaces, pages: list.length };
+  }
+
+  // The page transitions a file has, for full screen reading: per page { s, d, di, dm, m, dur } or null.
+  function transitions(id) {
+    const { doc } = entry(id);
+    const out = [];
+    for (let i = 0, n = doc.countPages(); i < n; i++) {
+      const pg = doc.findPage(i);
+      const tr = pg.get("Trans"), dur = pg.get("Dur");
+      if (!tr.isDictionary() && !dur.isNumber()) { out.push(null); continue; }
+      const r = {};
+      if (tr.isDictionary()) {
+        r.s = nameOf(tr.get("S")) || "R";
+        const d = tr.get("D");
+        if (d.isNumber()) r.d = d.asNumber();
+        const di = tr.get("Di");
+        if (di.isNumber()) r.di = di.asNumber(); else if (di.isName()) r.di = di.asName();
+        const dm = nameOf(tr.get("Dm"));
+        if (dm) r.dm = dm;
+        const m = nameOf(tr.get("M"));
+        if (m) r.m = m;
+      }
+      if (dur.isNumber()) r.dur = dur.asNumber();
+      out.push(r);
+    }
+    return out;
+  }
+
+  // Writes page transitions: per page of the new file, a transition, { s: "none" } to take one away, or null to keep the file's.
+  function setTransitions(doc, list) {
+    list.forEach((tr, i) => {
+      if (!tr || i >= doc.countPages()) return;
+      const pg = doc.findPage(i);
+      if (tr.s === "none") { pg.delete("Trans"); if (tr.dur) pg.put("Dur", tr.dur); else pg.delete("Dur"); return; }
+      const d = doc.newDictionary();
+      d.put("Type", doc.newName("Trans"));
+      d.put("S", doc.newName(tr.s));
+      if (tr.d != null) d.put("D", tr.d);
+      if (tr.di != null) d.put("Di", typeof tr.di === "number" ? tr.di : doc.newName(String(tr.di)));
+      if (tr.dm) d.put("Dm", doc.newName(tr.dm));
+      if (tr.m) d.put("M", doc.newName(tr.m));
+      pg.put("Trans", d);
+      if (tr.dur) pg.put("Dur", tr.dur); else pg.delete("Dur");
+    });
+  }
+
   /* ---------- form data in and out ---------- */
 
   // Every field with its value, once per name (a group of radio buttons is one field).
@@ -2851,6 +2913,7 @@ export function createEngine(mupdf, host) {
     if (spec.watermark?.text) await stampWatermark(out, spec.watermark);
     if (spec.pageNumbers) await stampPageNumbers(out, spec.pageNumbers);
     if (spec.pageLabels) setPageLabels(out, spec.pageLabels);
+    if (spec.transitions) setTransitions(out, spec.transitions);
     // Export comments / form data: read from the document as it would be saved, then nothing is saved
     if (spec.collect) {
       const ids = spec.pages[0] ? fileIds(entry(spec.pages[0].src).doc) : null;
@@ -2983,7 +3046,7 @@ export function createEngine(mupdf, host) {
     open, unlock, openImage, blank, close, info: docInfo,
     render, renderPng, lines, words, slidesData, prepareSignature, signatures, signatureData, rangeDigest, selection, search, text, outline, links, props,
     annots, markedText, caretAt, commentSummary, pageLabels,
-    addAnnots, removeAnnots, importFdf, mergeComments, fieldValues, fillFields, detectFields,
+    addAnnots, removeAnnots, importFdf, mergeComments, fieldValues, fillFields, detectFields, textStats, transitions,
     inspect, findPersonal,
     widgets, setWidget, rotate, duplicatePage, cropPage, setCropBox, resetForm, setWidgets,
     registerImage, measure, addTextLayer,

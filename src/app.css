@@ -963,3 +963,63 @@ dialog.writer::backdrop { background: transparent; }
 .obj-field .f-arrow { flex: none; color: #5b6478; }
 .fieldprops label:not(.check) { display: grid; gap: 4px; font-size: calc(13px * var(--text-scale, 1)); color: var(--muted); }
 .fieldprops label:not(.check) > * { color: var(--ink); }
+
+/* ---------- page display: one page at a time, a cover page alone (1.20) ---------- */
+.pages.single .page:not(.current) { display: none; }
+.pages.spread.cover .page:first-child { grid-column-start: 2; }
+
+/* ---------- Text view: the words rewrapped to the window ---------- */
+.textview { grid-area: main; z-index: 3; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
+#app.text-view .viewer { visibility: hidden; }
+.tv-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.tv-hint { flex: 1; min-width: 12em; font-size: 0.9em; }
+.tv-acts { display: flex; align-items: center; gap: 6px; }
+.tv-a { font-weight: 600; font-size: 19px; line-height: 1; }
+.tv-a.small { font-size: 14px; }
+.tv-body { flex: 1; min-height: 0; overflow: auto; padding: 28px 20px 96px; outline: none; }
+.tv-body:focus-visible { box-shadow: inset 0 0 0 2px var(--brand); }
+.tv-page { max-width: 38em; margin: 0 auto 2.2em; font-size: var(--tv-size, 19px); line-height: 1.6; color: var(--ink); }
+.tv-page p { margin: 0 0 0.9em; overflow-wrap: anywhere; }
+.tv-page h3 { font-size: 1.3em; line-height: 1.3; margin: 1.1em 0 0.5em; }
+.tv-num { font-size: 0.7em; font-weight: 600; color: var(--muted); border-top: 1px solid var(--line); padding-top: 0.9em; margin: 0 0 1em; }
+.tv-page:first-child .tv-num { border-top: 0; padding-top: 0; }
+.tv-img { display: block; width: 100%; height: auto; margin: 0.4em 0 1em; border-radius: 4px; }
+
+/* ---------- rulers and guides ---------- */
+#app.with-rulers .viewer { margin: 20px 0 0 20px; }
+.rulers { display: contents; }
+.ruler { grid-area: main; z-index: 2; display: block; align-self: start; justify-self: start; background: var(--panel); color: var(--muted); border: 0 solid var(--line); }
+.ruler-top { margin-left: 20px; width: calc(100% - 20px); height: 20px; cursor: s-resize; }
+.ruler-left { margin-top: 20px; width: 20px; height: calc(100% - 20px); cursor: e-resize; }
+.ruler-corner { grid-area: main; z-index: 2; align-self: start; justify-self: start; width: 20px; height: 20px; min-height: 0; padding: 0; border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); color: var(--muted); font-size: 9px; font-weight: 600; }
+.ruler-corner:hover { background: var(--hover); }
+.guide { position: absolute; z-index: 4; pointer-events: auto; }
+.guide.h { left: 0; height: calc(7px * var(--inv)); margin-top: calc(-3.5px * var(--inv)); cursor: ns-resize; }
+.guide.v { top: 0; width: calc(7px * var(--inv)); margin-left: calc(-3.5px * var(--inv)); cursor: ew-resize; }
+.guide::after { content: ""; position: absolute; background: #0a9fc4; }
+.guide.h::after { left: 0; right: 0; top: 50%; height: calc(1px * var(--inv)); }
+.guide.v::after { top: 0; bottom: 0; left: 50%; width: calc(1px * var(--inv)); }
+.guide-ghost { position: fixed; z-index: 1000; pointer-events: none; background: #0a9fc4; }
+.guide-ghost.h { height: 1px; }
+.guide-ghost.v { width: 1px; }
+#app.reading :is(.ruler, .ruler-corner, .guide) { display: none; }
+#app.reading.with-rulers .viewer { margin: 0; }
+
+/* ---------- the loupe ---------- */
+.loupe { position: fixed; z-index: 900; pointer-events: none; border-radius: 10px; overflow: hidden; background: var(--paper); box-shadow: 0 8px 28px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(0 0 0 / 0.25); }
+.loupe canvas { display: block; }
+.loupe-factor { position: absolute; right: 6px; bottom: 6px; padding: 1px 7px; border-radius: 8px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; }
+
+/* ---------- read aloud ---------- */
+.readbar { position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); z-index: 800; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: calc(100vw - 24px); padding: 6px 8px 6px 14px; border: 1px solid var(--line); border-radius: 24px; background: var(--panel); box-shadow: var(--shadow); }
+.readbar select { width: auto; max-width: 15em; min-height: 32px; }
+.rb-where { margin: 0 6px; color: var(--muted); font-size: 0.9em; white-space: nowrap; }
+#app.reading ~ .readbar, #app.reading .readbar { bottom: 72px; }
+
+/* ---------- page transitions ---------- */
+.trans-shot { position: fixed; z-index: 950; pointer-events: none; }
+
+/* ---------- Favourites tab ---------- */
+.rb-empty { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 16px; }
+
+@media print { .readbar, .loupe, .ruler, .ruler-corner, .guide, .textview { display: none !important; } }

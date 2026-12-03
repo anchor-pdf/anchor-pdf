@@ -57,17 +57,19 @@ function syncPages() {
   }
   const multi = new Set(state.pages.map((p) => p.src)).size > 1;
   let lastSrc = null;
-  state.pages.forEach((p, i) => {
+  // Reverse view shows the last page first; the file and the page numbers keep their order
+  const order = state.reverseView ? [...state.pages].reverse() : state.pages;
+  order.forEach((p, i) => {
     let v = views.get(p.key);
     if (!v) v = createView(p);
     v.page = p;
     if (pagesEl.children[i] !== v.el) pagesEl.insertBefore(v.el, pagesEl.children[i] || null);
-    v.num.textContent = String(i + 1);
+    v.num.textContent = String(state.pages.indexOf(p) + 1);
     v.srcLbl.textContent = multi && p.src !== lastSrc ? state.sources.get(p.src)?.name || "" : "";
     lastSrc = p.src;
     sizeView(v);
   });
-  pagesEl.classList.toggle("spread", isSpread());
+  layoutClasses();
   if (state.fit) fitZoom();
   updateCurrent();
 }
@@ -192,7 +194,8 @@ export function fitZoom() {
   let z;
   if (state.fit === "page") {
     const p = state.pages[state.currentPage] || state.pages[0];
-    const row = spread ? state.pages.slice(state.currentPage - (state.currentPage % 2), state.currentPage - (state.currentPage % 2) + 2) : [p];
+    const first = pairStart(state.currentPage);
+    const row = spread ? state.pages.slice(first, state.coverPage && first === 0 ? 1 : first + 2) : [p];
     const w = row.reduce((n, q) => n + q.w, 0), ht = Math.max(...row.map((q) => q.h));
     z = Math.min(availW / w, (viewerEl.clientHeight - 52) / ht);
   } else {
@@ -202,19 +205,58 @@ export function fitZoom() {
   setZoom(clamp(z, 0.1, 2.5), true);
 }
 
-const isSpread = () => Boolean(state.spread) && state.pages.length > 1;
+// side by side only in the pages' own order: reverse view shows one column
+const isSpread = () => Boolean(state.spread) && state.pages.length > 1 && !state.singlePage && !state.reverseView;
 
-// Two pages side by side (like a book) or one page per row.
+// The page display: two pages side by side (like a book, optionally with the first page alone as a cover),
+// one page at a time, and the pages last to first.
+function layoutClasses() {
+  pagesEl.classList.toggle("spread", isSpread());
+  pagesEl.classList.toggle("cover", isSpread() && Boolean(state.coverPage));
+  pagesEl.classList.toggle("single", Boolean(state.singlePage));
+  markCurrent();
+}
+function markCurrent() {
+  const cur = state.pages[state.currentPage]?.key;
+  for (const v of views.values()) v.el.classList.toggle("current", v.key === cur);
+}
+
 export function setSpread(on) {
   state.spread = Boolean(on);
-  pagesEl.classList.toggle("spread", isSpread());
+  if (on) {
+    state.singlePage = false;
+    if (state.reverseView) { state.reverseView = false; syncPages(); }
+  }
+  relayout();
+}
+export function setCoverPage(on) { state.coverPage = Boolean(on); relayout(); }
+export function setSinglePage(on) {
+  state.singlePage = Boolean(on);
+  if (on) state.spread = false;
+  relayout();
+}
+export function setReverseView(on) {
+  const page = state.currentPage;
+  state.reverseView = Boolean(on);
+  if (on) state.spread = false;
+  syncPages();
+  layoutClasses();
   if (state.fit) fitZoom();
-  requestAnimationFrame(() => scrollToPage(state.currentPage));
+  requestAnimationFrame(() => scrollToPage(page));
+  emit("view-options");
+}
+function relayout() {
+  const page = state.currentPage;
+  layoutClasses();
+  if (state.fit) fitZoom();
+  requestAnimationFrame(() => scrollToPage(page));
   emit("view-options");
 }
 
 // How far PageDown moves: one page, or one pair of pages side by side.
 export const pageStep = () => (isSpread() ? 2 : 1);
+// The first page of the pair that page i is in (with a cover, the pairs start at the second page).
+export const pairStart = (i) => (!isSpread() ? i : state.coverPage ? (i === 0 ? 0 : i - ((i - 1) % 2)) : i - (i % 2));
 
 export function setZoom(z, fromFit = false) {
   const old = state.zoom;
@@ -235,7 +277,21 @@ function applyZoom() {
   rerenderVisible();
 }
 
+let lastFlip = 0;
 function onWheel(e) {
+  // one page at a time: scrolling on past the end of the page turns it
+  if (!mod(e) && state.singlePage && state.view === "edit" && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    const atEnd = viewerEl.scrollTop + viewerEl.clientHeight >= viewerEl.scrollHeight - 2;
+    const atTop = viewerEl.scrollTop <= 1;
+    const d = (e.deltaY > 0 && atEnd ? 1 : e.deltaY < 0 && atTop ? -1 : 0) * (state.reverseView ? -1 : 1);
+    const next = state.currentPage + d;
+    if (d && next >= 0 && next < state.pages.length && performance.now() - lastFlip > 450) {
+      lastFlip = performance.now();
+      e.preventDefault();
+      scrollToPage(next);
+    }
+    return;
+  }
   if (!mod(e)) return;
   e.preventDefault();
   setZoom(state.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
@@ -251,8 +307,10 @@ function updateCurrent() {
     const top = v.el.getBoundingClientRect().top;
     if (top <= mid && top > rowTop + 1) { cur = i; rowTop = top; }
   });
+  if (state.singlePage) return; // one page at a time: only the page keys move on
   if (cur !== state.currentPage) {
     state.currentPage = cur;
+    markCurrent();
     emit("current");
   }
 }
@@ -261,10 +319,29 @@ export function scrollToPage(i, behavior = "auto") {
   const p = state.pages[clamp(i, 0, state.pages.length - 1)];
   const v = p && views.get(p.key);
   if (!v) return;
-  viewerEl.scrollTo({ top: v.el.offsetTop - 28, behavior });
   state.currentPage = state.pages.indexOf(p);
+  markCurrent();
+  if (state.singlePage) { want(v); viewerEl.scrollTo({ top: 0, behavior: "auto" }); }
+  else viewerEl.scrollTo({ top: v.el.offsetTop - 28, behavior });
   emit("current");
 }
+
+// The page under a point of the screen, and the point in page points: { key, page, x, y, el } or null.
+export function pageAt(clientX, clientY) {
+  for (const v of views.values()) {
+    const r = v.el.getBoundingClientRect();
+    if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+      const z = r.width / v.page.w;
+      return { key: v.key, page: v.page, x: (clientX - r.left) / z, y: (clientY - r.top) / z, el: v.el, zoom: z };
+    }
+  }
+  return null;
+}
+export const viewOf = (key) => views.get(key)?.el || null;
+
+// Other modules draw on the pages too (guides, previews): painter(pageView, append)
+const painters = [];
+export function addPainter(fn) { painters.push(fn); }
 
 export function scrollToRect(key, rect) {
   const v = views.get(key);
@@ -580,6 +657,7 @@ function drawExtras(v) {
       v.extras.append(h("div", { class: "search-hit" + (i === search.current ? " current" : ""), style: { left: px(b[0]), top: px(b[1]), width: px(b[2] - b[0]), height: px(b[3] - b[1]) } }));
     }
   });
+  for (const paint of painters) { try { paint({ key: v.key, page: v.page }, (el) => v.extras.append(el)); } catch (err) { console.error(err); } }
 }
 
 /* ---------- selection box ---------- */

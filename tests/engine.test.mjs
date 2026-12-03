@@ -484,5 +484,25 @@ check(pngs[0][1] === 0x50, "page to PNG");
   check(fo.fields.map((f) => f.kind + ":" + f.label).join(",") === want, "a scan with a text layer (OCR) gets the labels too");
 }
 
+// 23. ways to look at a document: page transitions saved in the file and read back, the word count
+{
+  const doc = engine.open(read("sample.pdf"), "sample.pdf");
+  const pages = [0, 1, 2].map((i) => ({ src: doc.id, index: i, key: "t" + i }));
+  const out = await engine.build({ pages, objects: {}, transitions: [{ s: "Fade", d: 1, dur: 3 }, { s: "Wipe", d: 0.5, di: 180 }, null] });
+  const back = engine.open(out.bytes, "t.pdf");
+  const tr = engine.transitions(back.id);
+  check(tr[0].s === "Fade" && tr[0].d === 1 && tr[0].dur === 3, "a fade that turns the page after 3 seconds is saved in the file");
+  check(tr[1].s === "Wipe" && tr[1].d === 0.5 && tr[1].di === 180 && tr[1].dur == null, "a wipe from right to left, at half a second");
+  check(tr[2]?.s === "R", "a page left alone keeps the file's own transition (in sample.pdf: Replace, the plain one)");
+  const pages2 = [0, 1].map((i) => ({ src: back.id, index: i, key: "u" + i }));
+  const out2 = await engine.build({ pages: pages2, objects: {}, transitions: [{ s: "none", dur: 2 }, { s: "none" }] });
+  const tr2 = engine.transitions(engine.open(out2.bytes, "u.pdf").id);
+  check(tr2[0].s == null && tr2[0].dur === 2 && tr2[1] === null, "None takes the effect away and keeps a page's own time");
+  const st = engine.textStats(doc.id, [0]);
+  check(st.words > 100 && st.withSpaces > st.chars && st.pages === 1, `the word count of a page (${st.words} words, ${st.chars} characters without spaces)`);
+  const all = engine.textStats(doc.id);
+  check(all.pages === 3 && all.words >= st.words, "and of the whole document");
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
 process.exit(failures ? 1 : 0);

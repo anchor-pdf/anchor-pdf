@@ -12,7 +12,7 @@ Anchor PDF is a PDF viewer first: open a file and every tool works on the page i
 
 | | |
 | --- | --- |
-| **Read** | Several files open at once in tabs (Ctrl+Tab), recent files on the start screen, page thumbnails, the document's bookmarks, clickable links, find, fit width or whole page, two pages side by side, full screen reading, print with your edits, document properties |
+| **Read** | Several files open at once in tabs (Ctrl+Tab), recent files on the start screen, page thumbnails, the document's bookmarks, clickable links, find, fit width or whole page, two pages side by side (with the first page alone as a cover, like a printed book), one page at a time, the pages last to first, full screen reading, print with your edits, document properties with a word count. **Text view** shows the words of the pages rewrapped to the window, in a size you choose, for a small screen or tired eyes. **Read aloud** reads the pages sentence by sentence with the voices installed on your device (online voices are not used, so the words stay on the computer). **Rulers** in centimetres or inches, with guides you drag from them onto every page, and a **loupe** that magnifies the page under the pointer. **Page transitions** (fade, wipe, push, blinds and more, and pages that turn by themselves) play in full screen reading and are saved in the file, so other PDF apps show them too. A **Favourites** tab holds the buttons you pick (right-click any button) |
 | **Edit** | Add text (any Latin script: Ş, ğ, ı, ș, ț, é, ß…), change a line of the document's own text, white-out (it removes what it covers, not just paints over it), shapes, freehand drawing, pictures. Colours come from quick swatches or a palette of 50 named colours (arrow keys work), with your recent colours and the system colour picker |
 | **Sign** | Draw, type or upload a signature, place and resize it; optionally remember it on this device |
 | **Sign with eID** | A digital signature with a European eID card: PAdES (ETSI.CAdES.detached) with signing-certificate-v2, over the whole file, with an optional visible box. Uses [Web eID](https://web-eid.eu) (free, open source) and, for cards that need it, the card issuer's own eID software; the PDF never leaves the device |
@@ -105,6 +105,7 @@ index.html           page skeleton and the Content Security Policy
 sw.js                offline cache of the app's own files
 src/main.js          app shell: opening files, tools, views, find, menus
 src/viewer.js        page rendering, everything you add on top, all pointer tools, forms
+src/viewtools.js     Text view, rulers and guides, the loupe, read aloud, page transitions
 src/organize.js      page overview: thumbnails, drag to reorder, rotate, delete, extract
 src/dialogs.js       download, signature, page numbers, watermark, password, compress, convert, split
 src/ocr.js           OCR with Tesseract (runs in its own worker)
@@ -149,6 +150,7 @@ python3 tests/headerfooter.py             # header & footer, Bates numbering, pa
 python3 tests/comments.py                 # comment tools: kinds of marks, text boxes, callouts, cloud, the Comments panel with the file's own comments, summary, a new page order
 python3 tests/review.py                   # comments in and out (XFDF, FDF, a reviewer's copy), review status, form data in and out, collect answers, find fields (flat form and scan)
 python3 tests/viewer.py                   # bookmarks, links, two pages, full screen, sidebar page tools, print, open, drop, save into the file
+python3 tests/viewtools.py                # one page at a time, cover page, reverse view, Text view, rulers and guides, loupe, word count, read aloud (device voices only), page transitions read back with pikepdf, Favourites
 python3 tests/signatures.py               # Signatures panel on pyHanko-signed PDFs: RSA, EC, RSA-PSS, a changed file, a damaged signature
 python3 tests/menus.py                    # the ⋯ menu, recent files, colour palette, Send by e-mail, Developer tools, search, Make Anchor PDF my PDF app, text size
 python3 tests/i18n.py                     # every interface language: names fit the tool bar, no unfilled {placeholders}, panels open, Write a document translated and not cut off

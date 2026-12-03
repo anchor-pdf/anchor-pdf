@@ -125,6 +125,12 @@ export async function buildSpec(opts = {}, pages = state.pages, doc = state) {
     if (s.watermark?.text) spec.watermark = { ...s.watermark, color: hexToRgb(s.watermark.color || "#cc1a1a") };
     if (s.security && (s.security.userPassword || s.security.ownerPassword)) spec.security = { ...s.security };
     if (s.metadata) spec.metadata = s.metadata;
+    // page transitions (full screen reading): one set for the page itself, else the one for every page
+    const tr = s.transitions;
+    if (tr && (tr.all || Object.keys(tr.pages || {}).length)) {
+      const list = pages.map((p) => tr.pages?.[p.key] ?? tr.all ?? null);
+      if (list.some(Boolean)) spec.transitions = list;
+    }
   }
   // Printing and converting read the built file straight back, so it must not be locked.
   if (opts.forPrint || opts.noSecurity) delete spec.security;

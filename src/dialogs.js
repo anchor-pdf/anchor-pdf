@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dialogs: download, signature, page numbers, watermark, password, compress, convert, split, about.
-import { t, tn, tp } from "./i18n.js";
+import { t, tn, tp, lang } from "./i18n.js";
 import { state, emit, images, totalObjects } from "./state.js";
 import { call } from "./rpc.js";
 import { $, h, icon, toast, openDialog, saveFile, formatBytes, baseName, uid, readFile, kindOf, normalizeImage, clamp } from "./util.js";
@@ -933,31 +933,64 @@ export async function propertiesPanel() {
   const mm = (pt) => Math.round((pt * 25.4) / 72);
   const wmm = mm(page.w), hmm = mm(page.h);
   const size = used.reduce((n, id) => n + (state.sources.get(id)?.size || 0), 0);
+  // the word count comes in after the panel opens: on a long document it takes a moment
+  const wordsDd = h("dd", { "aria-live": "polite" }, t("Counting…"));
+  const charsDd = h("dd", {}, "…");
   const rows = [
-    ["File", state.fileName],
-    ["Pages", String(state.pages.length)],
-    [`Page ${state.currentPage + 1} size`, `${wmm} × ${hmm} mm${paperName(wmm, hmm) ? ` (${paperName(wmm, hmm)})` : ""}`],
-    size ? ["File size", formatBytes(size)] : null,
-    used.length > 1 ? ["Made from", `${used.length} files`] : null,
-    pr.format ? ["Format", pr.format] : null,
-    pr.title ? ["Title", pr.title] : null,
-    pr.author ? ["Author", pr.author] : null,
-    pr.subject ? ["Subject", pr.subject] : null,
-    pr.keywords ? ["Keywords", pr.keywords] : null,
-    pr.creator ? ["Made with", pr.creator] : null,
-    pr.producer ? ["PDF made by", pr.producer] : null,
-    pr.created ? ["Created", pdfDate(pr.created)] : null,
-    pr.modified ? ["Changed", pdfDate(pr.modified)] : null,
-    ["Password", pr.encryption && pr.encryption !== "None" ? `Yes (${pr.encryption})` : "No"],
-    ["Form fields", used.some((id) => state.sources.get(id)?.hasForm) ? "Yes" : "No"],
+    [t("File"), state.fileName],
+    [t("Pages"), String(state.pages.length)],
+    [t("Page {n} size", { n: state.currentPage + 1 }), `${wmm} × ${hmm} mm${paperName(wmm, hmm) ? ` (${paperName(wmm, hmm)})` : ""}`],
+    [t("Words"), wordsDd],
+    [t("Characters"), charsDd],
+    size ? [t("File size"), formatBytes(size)] : null,
+    used.length > 1 ? [t("Made from"), tn(used.length, "{n} file", "{n} files")] : null,
+    pr.format ? [t("Format"), pr.format] : null,
+    pr.title ? [t("Title"), pr.title] : null,
+    pr.author ? [t("Author"), pr.author] : null,
+    pr.subject ? [t("Subject"), pr.subject] : null,
+    pr.keywords ? [t("Keywords"), pr.keywords] : null,
+    pr.creator ? [t("Made with"), pr.creator] : null,
+    pr.producer ? [t("PDF made by"), pr.producer] : null,
+    pr.created ? [t("Created"), pdfDate(pr.created)] : null,
+    pr.modified ? [t("Changed"), pdfDate(pr.modified)] : null,
+    [t("Password"), pr.encryption && pr.encryption !== "None" ? `${t("Yes")} (${pr.encryption})` : t("No")],
+    [t("Form fields"), used.some((id) => state.sources.get(id)?.hasForm) ? t("Yes") : t("No")],
   ].filter(Boolean);
   const { close } = openDialog({
     panel: "props",
     title: t("Document properties"),
-    body: h("div", { class: "options about" }, h("dl", {}, rows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
+    body: h("div", { class: "options about" }, h("dl", {}, rows.flatMap(([k, v]) => [h("dt", {}, k), v instanceof Node ? v : h("dd", {}, v)])),
       used.length > 1 ? h("p", { class: "muted" }, t("Details shown for the file of page {0}.", { "0": state.currentPage + 1 })) : null),
     actions: [h("button", { type: "button", class: "ghost", onclick: () => close() }, t("Close"))],
   });
+  countWords(wordsDd, charsDd, page);
+}
+
+// Words and characters of the whole document, and of the page in view.
+async function countWords(wordsDd, charsDd, page) {
+  const nf = new Intl.NumberFormat(lang);
+  const bySrc = new Map();
+  for (const p of state.pages) { if (!bySrc.has(p.src)) bySrc.set(p.src, []); bySrc.get(p.src).push(p.index); }
+  let words = 0, chars = 0, withSpaces = 0, here = null;
+  try {
+    for (const [src, idx] of bySrc) {
+      const r = await call("textStats", [src, idx]);
+      words += r.words; chars += r.chars; withSpaces += r.withSpaces;
+    }
+    here = await call("textStats", [page.src, [page.index]]);
+  } catch {
+    wordsDd.textContent = t("Could not be counted.");
+    charsDd.textContent = "";
+    return;
+  }
+  if (!wordsDd.isConnected) return;
+  if (!words) {
+    wordsDd.textContent = t("No text found. A scan? Make it searchable (OCR) first.");
+    charsDd.textContent = "0";
+    return;
+  }
+  wordsDd.textContent = t("{n} (this page: {k})", { n: nf.format(words), k: nf.format(here.words) });
+  charsDd.textContent = t("{n} with spaces, {k} without", { n: nf.format(withSpaces), k: nf.format(chars) });
 }
 
 /* ---------- using Anchor PDF as the computer's PDF viewer ---------- */

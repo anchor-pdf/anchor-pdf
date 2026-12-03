@@ -4,7 +4,7 @@ import { t, tn, tp, ts, translatePage, LANGS, chosenLang, setLang } from "./i18n
 import { state, on, emit, history, newKey, setPages, pageByKey, search, setObjects, editObjects } from "./state.js";
 import { call, startWorker } from "./rpc.js";
 import { $, $$, h, icon, toast, readFile, kindOf, jpegOrientation, normalizeImage, clamp, clone, uid, mod, baseName, debounce, openDialog, popupMenu, panelId, closePanel, saveFile, isMac } from "./util.js";
-import { initViewer, setZoom, fitZoom, setSpread, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages, setHideComments, MARK_NAMES, editTextbox, openComment, FIELD_NAMES } from "./viewer.js";
+import { initViewer, setZoom, fitZoom, setSpread, setSinglePage, setCoverPage, setReverseView, pairStart, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages, setHideComments, MARK_NAMES, editTextbox, openComment, FIELD_NAMES } from "./viewer.js";
 import { commentsPanel, makeSummary } from "./comments.js";
 import { labelFor } from "./numbering.js";
 import { FIELD_KINDS, FIELD_ICONS, DATE_FORMATS, fieldQuick, fieldPanel, fieldCount } from "./formfields.js";
@@ -31,6 +31,7 @@ import { buildPdf } from "./export.js";
 import { parseEInvoice, invoicePdf, invoiceFileName, attachmentBytes, isXmlFile, EInvoiceError } from "./einvoice.js";
 import { openWriter } from "./writer.js";
 import { importComments, exportComments, mailComments, exportFormData, importFormData, collectAnswers, findFormFields } from "./review.js";
+import { toggleTextView, closeTextView, textViewOpen, toggleRulers, rulersOn, toggleLoupe, loupeOn, toggleReadAloud, readingAloud, stopReading, transitionsPanel, playTransition, transitionFor } from "./viewtools.js";
 
 const app = $("#app");
 let pendingIntent = null;
@@ -307,6 +308,15 @@ function commandList() {
     { label: t("Import form data"), keys: ["import data", "fill from file", "xfdf", "fdf", "csv", "form data"], icon: "import", when: () => state.pages.length > 0 && hasForm(), run: () => importFormData() },
     { label: t("Export form data"), keys: ["export data", "save answers", "xfdf", "fdf", "csv", "form data"], icon: "export", when: () => state.pages.length > 0 && (hasForm() || fieldCount() > 0), run: () => exportFormData() },
     { label: t("Collect the answers of many filled-in forms in a spreadsheet"), keys: ["form to sheet", "collect", "combine answers", "excel", "spreadsheet", "responses", "survey"], icon: "table", run: () => collectAnswers() },
+    { label: textViewOpen() ? t("Back to the pages") : t("Text view: the words rewrapped to the window"), keys: ["reflow", "text view", "reading view", "plain text", "small screen", "text only", "text viewer"], icon: "textview", when: doc, run: () => toggleTextView() },
+    { label: readingAloud() ? t("Stop reading") : t("Read aloud"), keys: ["read out loud", "speech", "text to speech", "tts", "voice", "listen"], icon: "speaker", when: doc, run: () => toggleReadAloud() },
+    { label: t("Loupe: magnify the page under the pointer"), keys: ["loupe", "magnifier", "magnifying glass", "zoom lens"], icon: "loupe", when: doc, run: () => toggleLoupe() },
+    { label: rulersOn() ? t("Hide the rulers") : t("Rulers and guides"), keys: ["ruler", "rulers", "guides", "measure", "grid", "align"], icon: "ruler", when: doc, run: () => toggleRulers() },
+    { label: t("Word count"), keys: ["words", "count words", "characters", "statistics", "length"], icon: "wordcount", when: doc, run: () => togglePanel("props", propertiesPanel) },
+    { label: state.singlePage ? t("Pages one below the other") : t("One page at a time"), keys: ["single page", "one page", "page by page", "no scrolling"], icon: "singlepage", when: doc, run: () => setSinglePage(!state.singlePage) },
+    { label: t("Cover page: the first page alone, then pairs"), keys: ["cover", "book", "two pages", "facing pages", "spread"], icon: "coverpage", when: doc, run: () => { if (!state.spread) setSpread(true); setCoverPage(!state.coverPage); } },
+    { label: state.reverseView ? t("Pages in their own order") : t("Reverse view: last page first"), keys: ["reverse view", "backwards", "last page first", "reverse order"], icon: "reverseview", when: doc, run: () => setReverseView(!state.reverseView) },
+    { label: t("Page transitions for full screen reading"), keys: ["transition", "presentation", "slide show", "fade", "wipe", "auto advance"], icon: "transitions", when: doc, run: () => RB_EXTRA.transitions.run() },
     { label: state.hideComments ? t("Show comments") : t("Hide comments"), keys: ["hide comments", "show comments", "hide annotations", "clean view"], icon: "eyeoff", when: doc, run: () => setHideComments(!state.hideComments) },
     tool("draw", t("Draw"), ["pen", "freehand", "ink", "pencil", "scribble"]),
     tool("shapes", t("Shapes"), ["rectangle", "circle", "arrow", "line", "box", "square"]),
@@ -510,6 +520,15 @@ const RB_EXTRA = {
   importdata: { label: () => t("Import data"), icon: "import", run: () => importFormData(), enabled: () => hasForm() },
   exportdata: { label: () => t("Export data"), icon: "export", run: () => exportFormData(), enabled: () => hasForm() || fieldCount() > 0 },
   collectdata: { label: () => t("Collect answers"), icon: "table", run: () => collectAnswers(), always: true },
+  textview: { label: () => t("Text view"), icon: "textview", run: () => toggleTextView(), on: () => textViewOpen() },
+  readaloud: { label: () => t("Read aloud"), icon: "speaker", run: () => toggleReadAloud(), on: () => readingAloud() },
+  loupe: { label: () => t("Loupe"), icon: "loupe", run: () => toggleLoupe(), on: () => loupeOn() },
+  rulers: { label: () => t("Rulers"), icon: "ruler", run: () => toggleRulers(), on: () => rulersOn() },
+  wordcount: { label: () => t("Word count"), icon: "wordcount", run: () => togglePanel("props", propertiesPanel), on: () => panelId() === "props" },
+  onepage: { label: () => t("One page at a time"), icon: "singlepage", run: () => setSinglePage(!state.singlePage), on: () => Boolean(state.singlePage) },
+  cover: { label: () => t("Cover page"), icon: "coverpage", run: () => setCoverPage(!state.coverPage), on: () => Boolean(state.coverPage) && Boolean(state.spread), enabled: () => Boolean(state.spread) },
+  reverseview: { label: () => t("Reverse view"), icon: "reverseview", run: () => setReverseView(!state.reverseView), on: () => Boolean(state.reverseView) },
+  transitions: { label: () => t("Transitions"), icon: "transitions", run: () => togglePanel("transitions", () => transitionsPanel({ present: () => setReading(true) })), on: () => panelId() === "transitions" },
   hidecomments: { label: () => t("Hide comments"), icon: "eyeoff", run: () => setHideComments(!state.hideComments), on: () => state.hideComments },
 };
 
@@ -557,6 +576,29 @@ function openComments() {
   togglePanel("comments", () => commentsPanel(commentHooks));
 }
 
+// Favourites: the buttons you pick (right-click any ribbon button), on a tab of their own
+const FAV_KEY = "anchor-pdf:favourites";
+function favourites() {
+  try { return JSON.parse(localStorage.getItem(FAV_KEY) || "[]").filter((id) => toolById(id) || RB_EXTRA[id]); } catch { return []; }
+}
+function setFavourite(id, add) {
+  const list = favourites().filter((x) => x !== id);
+  if (add) list.push(id);
+  try { localStorage.setItem(FAV_KEY, JSON.stringify(list)); } catch { /* private mode */ }
+  renderRail();
+  toast(add ? t("Added to Favourites.") : t("Taken out of Favourites."), "ok");
+}
+function ribbonMenu(e) {
+  const b = e.target.closest?.("button[data-tool], button[data-action]");
+  if (!b) return;
+  e.preventDefault();
+  const id = b.dataset.tool || b.dataset.action;
+  const fav = favourites().includes(id);
+  const r = b.getBoundingClientRect();
+  popupMenu([{ label: fav ? t("Remove from Favourites") : t("Add to Favourites"), icon: "star", run: () => setFavourite(id, !fav) }],
+    { x: e.clientX || r.left, y: e.clientY || r.bottom + 4 });
+}
+
 // [id, tab name, [[group name, [tool or action ids]]]]; a "." in front: a small button, three to a column
 const RIBBON = () => [
   ["home", t("Home"), [
@@ -598,7 +640,7 @@ const RIBBON = () => [
   ["pages", t("Pages"), [
     [t("Organize"), ["pages", ".rotl", ".rotr", ".duplicate", ".reverse", ".interleave"]],
     [t("Insert"), [".blankpage", ".addfiles"]],
-    [t("Change"), ["crop", "numbers", "watermark", ".headerfooter", ".bates", ".labels"]],
+    [t("Change"), ["crop", "numbers", "watermark", ".headerfooter", ".bates", ".labels", ".transitions"]],
     [t("Split"), [".extractpage", ".split"]],
   ]],
   ["convert", t("Convert"), [
@@ -609,9 +651,12 @@ const RIBBON = () => [
   ]],
   ["view", t("View"), [
     [t("Zoom"), ["fitwidth", "fitpage", ".zoomin", ".zoomout"]],
-    [t("Page display"), ["twopages", "fullscreen", "night"]],
+    [t("Page display"), ["twopages", "fullscreen", "night", ".onepage", ".cover", ".reverseview"]],
+    [t("Read"), ["textview", "readaloud"]],
+    [t("Helpers"), [".loupe", ".rulers", ".wordcount"]],
     [t("Document"), ["find", "props"]],
   ]],
+  ["favs", t("Favourites"), [[t("Favourites"), favourites()]]],
 ];
 
 function ribbonButton(id, empty, small) {
@@ -713,8 +758,9 @@ function renderRibbon() {
       onclick: () => setRibbonCollapsed(!ribbonCollapsed) }, icon(ribbonCollapsed ? "chevdown" : "chevup", 18)));
   const groups = tabs.find(([id]) => id === ribbonTab)[2];
   const show = !ribbonCollapsed || ribbonPeek;
-  const bar = h("div", { class: "rb-bar" + (ribbonCollapsed && ribbonPeek ? " peek" : ""), id: "rbpanel", role: "tabpanel", "aria-labelledby": "rbtab-" + ribbonTab, hidden: !show || null },
-    groups.map((g) => ribbonGroup(g, empty)));
+  const noFavs = ribbonTab === "favs" && !favourites().length;
+  const bar = h("div", { class: "rb-bar" + (ribbonCollapsed && ribbonPeek ? " peek" : ""), id: "rbpanel", role: "tabpanel", "aria-labelledby": "rbtab-" + ribbonTab, hidden: !show || null, oncontextmenu: ribbonMenu },
+    noFavs ? h("p", { class: "rb-empty muted" }, icon("star", 18), t("Your own set of tools: right-click any button on the other tabs and choose Add to Favourites.")) : groups.map((g) => ribbonGroup(g, empty)));
   rail.replaceChildren(tablist, bar);
   fitRibbon();
   if (keep) rail.querySelector(keep)?.focus();
@@ -1414,6 +1460,7 @@ function setReading(on) {
     finishEdit();
     closePopover();
     closePanel();
+    closeTextView();
     select(null);
     if (state.view !== "edit") setView("edit");
     fitBeforeReading = state.fit || "width";
@@ -1426,17 +1473,39 @@ function setReading(on) {
     state.fit = fitBeforeReading;
   }
   const page = state.currentPage;
-  requestAnimationFrame(() => requestAnimationFrame(() => { if (state.fit) fitZoom(); scrollToPage(page); renderStatus(); updateReadingBar(); }));
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (state.fit) fitZoom(); scrollToPage(page); renderStatus(); updateReadingBar(); if (on) turnLater(); else clearTimeout(autoTurn); }));
 }
 
 function updateReadingBar() {
   $("#rdPage").textContent = `${state.currentPage + 1} / ${state.pages.length}`;
 }
 
-function step(d) {
-  const s = pageStep();
-  const base = s === 2 ? state.currentPage - (state.currentPage % 2) : state.currentPage;
-  scrollToPage(clamp(base + d * s, 0, state.pages.length - 1));
+let autoTurn = null;
+async function step(d) {
+  if (state.reverseView) d = -d; // the next page down is the one before it
+  const cur = state.currentPage;
+  let next = cur + d;
+  if (pageStep() === 2) {
+    const base = pairStart(cur);
+    next = state.coverPage ? (d > 0 ? (base === 0 ? 1 : base + 2) : base <= 1 ? 0 : base - 2) : base + d * 2;
+  }
+  next = clamp(next, 0, state.pages.length - 1);
+  if (next === cur) return;
+  if (!app.classList.contains("reading")) return scrollToPage(next);
+  clearTimeout(autoTurn);
+  await playTransition(cur, next, () => { scrollToPage(next); updateReadingBar(); });
+  turnLater();
+}
+
+// A page with a time of its own (/Dur) turns by itself in full screen reading.
+function turnLater() {
+  clearTimeout(autoTurn);
+  if (!app.classList.contains("reading")) return;
+  const at = state.currentPage;
+  transitionFor(at).then((tr) => {
+    if (!tr?.dur || !app.classList.contains("reading") || state.currentPage !== at) return;
+    autoTurn = setTimeout(() => { if (app.classList.contains("reading") && state.currentPage === at) step(1); }, tr.dur * 1000);
+  });
 }
 
 /* ---------- printing ---------- */
@@ -1711,6 +1780,8 @@ function settle() {
   closePanel();
   closeFind();
   setReading(false);
+  closeTextView();
+  stopReading();
   if (state.selection) select(null);
   search.hits = [];
   search.current = -1;
@@ -2186,6 +2257,7 @@ function wireKeys() {
     if (e.ctrlKey && e.key === "F1" && useRibbon()) { e.preventDefault(); setRibbonCollapsed(!ribbonCollapsed); return; }
     if (e.key === "Escape" && ribbonPeek) { e.preventDefault(); ribbonPeek = false; renderRail(); $("#rbtab-" + ribbonTab)?.focus(); return; }
     if (!state.pages.length) return;
+    if (e.key === "Escape" && textViewOpen() && !document.querySelector("dialog[open]")) { e.preventDefault(); closeTextView(); return; }
     if (app.classList.contains("reading")) {
       if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(e.key)) { e.preventDefault(); step(1); }
       else if (["ArrowLeft", "ArrowUp", "PageUp"].includes(e.key)) { e.preventDefault(); step(-1); }
@@ -2202,7 +2274,7 @@ function wireKeys() {
     if (mod(e) && (e.key === "=" || e.key === "+")) { e.preventDefault(); setZoom(state.zoom * 1.2); return; }
     if (mod(e) && e.key === "-") { e.preventDefault(); setZoom(state.zoom / 1.2); return; }
     if (mod(e) && e.key === "0") { e.preventDefault(); setFit("width"); return; }
-    if (state.view !== "edit" || state.selection || e.target.closest?.(".thumb, .sidepanel, .menu")) return;
+    if (state.view !== "edit" || state.selection || e.target.closest?.(".thumb, .sidepanel, .menu, .textview")) return;
     if (e.key === "PageDown" || e.key === "PageUp") { e.preventDefault(); step(e.key === "PageDown" ? 1 : -1); }
     else if (e.key === "Home" && !mod(e)) { e.preventDefault(); scrollToPage(0); }
     else if (e.key === "End" && !mod(e)) { e.preventDefault(); scrollToPage(state.pages.length - 1); }
@@ -2231,12 +2303,14 @@ function init() {
     if (what === "pages") { renderStatus(); renderDocName(); renderRail(); updateReadingBar(); }
     if (what === "file-handle" || what === "saved") { renderDocName(); renderSaveButton(); }
     if (what === "current") {
+      if (app.classList.contains("reading")) turnLater(); // a page with a time of its own turns by itself
       const input = $("#statusbar input");
       if (input) input.value = state.currentPage + 1;
       if ($("#pageLabel")) $("#pageLabel").textContent = pageLabelNow();
       updateReadingBar();
     }
     if (what === "zoom" || what === "view-options") renderStatus();
+    if (what === "view-options") renderRail(); // the View tab's buttons show what is on
     if (what === "hidecomments") renderRail();
     if (what === "settings-changed") renderStatus();
     if (what === "selection" || what === "editing") renderCtx();

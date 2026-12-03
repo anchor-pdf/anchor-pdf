@@ -93,7 +93,7 @@ with sync_playwright() as p:
 
     # ---------- the ribbon is the default on a computer screen
     check(js(page, "document.documentElement.dataset.layout") == "ribbon", "a fresh start shows the ribbon on top")
-    check(js(page, "document.querySelectorAll('#rail [role=tab]').length") == 8, "eight tabs: Home, Edit, Comment, Fill & Sign, Protect, Pages, Convert, View")
+    check(js(page, "document.querySelectorAll('#rail [role=tab]').length") == 9, "nine tabs: Home, Edit, Comment, Fill & Sign, Protect, Pages, Convert, View, and Favourites (your own buttons)")
     check(js(page, "document.querySelector('#rbtab-home').getAttribute('aria-selected')") == "true", "Home is the open tab")
     check(js(page, "document.querySelector('#rbpanel').getAttribute('aria-labelledby')") == "rbtab-home", "the buttons are labelled by their tab")
     shot(page, "01-start-ribbon")
@@ -125,7 +125,7 @@ with sync_playwright() as p:
     page.keyboard.press("ArrowRight"); time.sleep(0.15)
     check(js(page, "document.activeElement.id") == "rbtab-edit" and js(page, "document.querySelector('#rbtab-edit').getAttribute('aria-selected')") == "true", "Right arrow opens the next tab")
     page.keyboard.press("End"); time.sleep(0.15)
-    check(js(page, "document.activeElement.id") == "rbtab-view", "End goes to the last tab")
+    check(js(page, "document.activeElement.id") == "rbtab-favs", "End goes to the last tab (Favourites)")
     page.keyboard.press("Home"); time.sleep(0.15)
     check(js(page, "document.activeElement.id") == "rbtab-home", "Home goes to the first tab")
     page.keyboard.press("ArrowDown"); time.sleep(0.15)
