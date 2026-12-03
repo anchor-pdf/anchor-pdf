@@ -35,6 +35,7 @@ import { importComments, exportComments, mailComments, exportFormData, importFor
 import { backgroundPanel, restrictPanel, protectManyDialog, attachmentsPanel, exportImages, replacePages } from "./doctools.js";
 import { toggleTextView, closeTextView, textViewOpen, toggleRulers, rulersOn, toggleLoupe, loupeOn, toggleReadAloud, readingAloud, stopReading, transitionsPanel, playTransition, transitionFor } from "./viewtools.js";
 import { addBookmark, bookmarksFromHeadings, bookmarkPerFile } from "./bookmarks.js";
+import { initRating, noteUse, afterSave, openRating, canRate } from "./rating.js";
 import { initClipboard, snapshot as snapshotArea, copyItem, pasteFromButton, pdfFromClipboard } from "./clipboard.js";
 import { linkControls, linksFromAddresses } from "./links.js";
 import { pageSizeDialog } from "./pagesize.js";
@@ -397,6 +398,7 @@ function commandList() {
     { label: askAtStart() ? t("Stop asking at start-up about opening PDFs") : t("Ask at start-up about opening PDFs"), keys: ["default", "start-up", "startup", "ask", "question", "default app"], icon: "open", when: () => canMakeDefault && standalone(), run: () => { const on = !askAtStart(); setAskAtStart(on); toast(on ? t("Anchor PDF asks again the next time it starts.") : t("Anchor PDF won't ask at start-up any more.")); } },
     { label: t("Report a problem"), keys: ["bug", "error", "problem", "issue", "broken", "help", "contact", "feedback"], icon: "bug", run: () => open(feedbackUrl("bug")) },
     { label: t("Ask a question or suggest an idea"), keys: ["question", "idea", "feature", "suggest", "contact", "help", "feedback", "wish"], icon: "help", run: () => open(feedbackUrl("question")) },
+    { label: t("Rate Anchor PDF"), keys: ["rate", "rating", "review", "stars", "store", "microsoft store", "feedback"], icon: "star", when: canRate, run: openRating },
     { label: t("About, privacy and licence"), keys: ["about", "version", "licence", "license", "privacy", "source code"], icon: "info", run: aboutDialog },
     { label: t("Check that nothing leaves your device"), keys: ["privacy", "network", "offline", "connections", "upload", "proof", "security"], icon: "shield", run: () => togglePanel("privacy", privacyPanel) },
     { label: t("Developer tools"), keys: ["devtools", "developer", "console", "network", "inspect", "debug", "f12"], icon: "code", hint: DEVTOOLS_KEYS, run: devtoolsHint },
@@ -1206,6 +1208,7 @@ async function openFiles(fileList, { insertAt = null, handle = null, newTab = fa
     if (intent?.tool) setTool(intent.tool);
     checkScanned();
     if (singlePdf && handle) rememberRecent(handle, files[0], added.length, added[0].src);
+    noteUse();
   } else {
     const pages = [...state.pages];
     const at = insertAt == null ? pages.length : insertAt;
@@ -1860,6 +1863,7 @@ async function openMenu() {
     { icon: "code", label: t("Developer tools"), keys: DEVTOOLS_KEYS, run: devtoolsHint },
     { icon: "bug", label: t("Report a problem"), href: feedbackUrl("bug") },
     { icon: "help", label: t("Ask a question or suggest an idea"), href: feedbackUrl("question") },
+    canRate() && { icon: "star", label: t("Rate Anchor PDF"), run: openRating },
     { icon: "github", label: t("Source code"), href: SOURCE_URL },
   ], { anchor: $("#btnMenu"), align: "right" });
 }
@@ -2528,6 +2532,9 @@ function init() {
     };
   }
   startupDefaultQuestion();
+  // the rating card: after a save, once the app has been used on a few days (rating.js)
+  initRating({ beforeExternal: () => { externalOpenedAt = Date.now(); }, busy: () => commandsOpen() || readModeOn() || app.classList.contains("reading") });
+  on((what) => { if (what === "saved") afterSave(); });
   // Files opened with "Open with" when installed as an app
   if ("launchQueue" in window) {
     window.launchQueue.setConsumer(async (params) => {

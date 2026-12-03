@@ -687,6 +687,15 @@ a { color: var(--brand-strong); }
 .toast { display: flex; align-items: center; gap: 12px; }
 .toast .toast-act { flex: none; min-height: 30px; padding: 3px 12px; border-radius: 8px; border: 1px solid rgb(255 255 255 / 0.5); background: transparent; color: #fff; font-weight: 600; cursor: pointer; }
 .toast .toast-act:hover { background: rgb(255 255 255 / 0.12); }
+
+/* the rating card (rating.js): bottom right, above the status bar, never over the middle of the page */
+.rate-card { position: fixed; right: 16px; bottom: 60px; z-index: 55; width: min(360px, calc(100vw - 32px)); padding: 12px 14px 14px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 30px rgb(0 0 0 / 0.18); }
+.rate-card .rate-head { display: flex; align-items: center; gap: 8px; }
+.rate-card .rate-star { color: var(--brand); display: inline-flex; }
+.rate-card h2 { flex: 1; margin: 0; font-size: calc(16px * var(--text-scale, 1)); font-weight: 600; }
+.rate-card p { margin: 6px 0 12px; }
+.rate-card .rate-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#app.readmode ~ .rate-card, #app.reading ~ .rate-card { display: none; }
 .busy { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgb(10 20 14 / 0.35); }
 .busy-card { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 28px; border-radius: 16px; background: var(--panel); box-shadow: 0 24px 80px rgb(0 0 0 / 0.3); min-width: 260px; text-align: center; }
 .busy-card progress { width: 100%; accent-color: var(--brand); }

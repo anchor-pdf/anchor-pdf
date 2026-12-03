@@ -1776,4 +1776,11 @@ export default {
   "{n} page is now {size}.|{n} pages are now {size}.": {"one": "{n} sayfa artık {size} boyutunda.", "other": "{n} sayfa artık {size} boyutunda."},
   "From headings": "Başlıklardan",
   "One per file": "Dosya başına bir",
+  "Do you like Anchor PDF?": "Anchor PDF'yi beğendiniz mi?",
+  "A rating or a short review in the Microsoft Store helps other people find it.": "Microsoft Store'da bir puan veya kısa bir yorum, başkalarının uygulamayı bulmasına yardımcı olur.",
+  "Anchor PDF is also in the Microsoft Store, free. A rating there helps other people find it.": "Anchor PDF, Microsoft Store'da da ücretsiz olarak var. Orada vereceğiniz bir puan, başkalarının uygulamayı bulmasına yardımcı olur.",
+  "Rate it": "Puan ver",
+  "Open the Store page": "Store sayfasını aç",
+  "No thanks": "Hayır, teşekkürler",
+  "Rate Anchor PDF": "Anchor PDF'yi puanla",
 };

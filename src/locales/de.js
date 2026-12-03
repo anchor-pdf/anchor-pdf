@@ -1764,4 +1764,11 @@ export default {
   "{n} page is now {size}.|{n} pages are now {size}.": {"one": "{n} Seite hat jetzt das Format {size}.", "other": "{n} Seiten haben jetzt das Format {size}."},
   "From headings": "Aus Überschriften",
   "One per file": "Eins pro Datei",
+  "Do you like Anchor PDF?": "Gefällt Ihnen Anchor PDF?",
+  "A rating or a short review in the Microsoft Store helps other people find it.": "Eine Bewertung oder eine kurze Rezension im Microsoft Store hilft anderen, die App zu finden.",
+  "Anchor PDF is also in the Microsoft Store, free. A rating there helps other people find it.": "Anchor PDF gibt es auch kostenlos im Microsoft Store. Eine Bewertung dort hilft anderen, die App zu finden.",
+  "Rate it": "Bewerten",
+  "Open the Store page": "Store-Seite öffnen",
+  "No thanks": "Nein, danke",
+  "Rate Anchor PDF": "Anchor PDF bewerten",
 };

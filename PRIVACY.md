@@ -17,6 +17,7 @@ When you sign with your eID, the page talks to the Web eID browser extension on 
 - **App files:** the installed app keeps its own program files, fonts and, after first use, the OCR language files in the browser cache, so it works offline. These are the app's files, never yours.
 - **Signatures:** only if you tick *Remember this signature on this device*. They are kept in your browser's local storage, on that device only, and you can delete them in the signature window.
 - **Recent files** (Edge and Chrome only): a list of the last 12 files you opened, so you can open them again with one click. For each it keeps a reference to the file on your disk (not a copy of it), its name, page count and a small picture of the first page, in your browser's storage on that device. *Clear the list* on the start screen removes it, and *Turn off* (or the menu item *Keep a list of recent files*) stops it. Other browsers cannot reopen a file by themselves, so they keep no list.
+- **Rating question** (Windows only): the dates of the last days you used the app with a document (at most 10), how often you saved, and your answer to *Do you like Anchor PDF?*, so the question comes only after real use and at most once a week. They stay in your browser's local storage on that device; nothing is sent. *Rate it* or *Open the Store page* opens the Microsoft Store, where Microsoft's privacy statement applies.
 - Nothing else: no cookies, no tracking, no analytics, no advertising, no accounts.
 
 ## The website host

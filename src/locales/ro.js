@@ -1761,4 +1761,11 @@ export default {
   "{n} page is now {size}.|{n} pages are now {size}.": {"one": "{n} pagină are acum formatul {size}.", "few": "{n} pagini au acum formatul {size}.", "other": "{n} de pagini au acum formatul {size}."},
   "From headings": "Din titluri",
   "One per file": "Câte unul pe fișier",
+  "Do you like Anchor PDF?": "Vă place Anchor PDF?",
+  "A rating or a short review in the Microsoft Store helps other people find it.": "O evaluare sau o scurtă recenzie în Microsoft Store îi ajută pe alții să găsească aplicația.",
+  "Anchor PDF is also in the Microsoft Store, free. A rating there helps other people find it.": "Anchor PDF este și în Microsoft Store, gratuit. O evaluare acolo îi ajută pe alții să găsească aplicația.",
+  "Rate it": "Evaluați",
+  "Open the Store page": "Deschideți pagina din Store",
+  "No thanks": "Nu, mulțumesc",
+  "Rate Anchor PDF": "Evaluați Anchor PDF",
 };

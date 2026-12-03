@@ -119,6 +119,7 @@ src/diff.js          word-by-word differences (Myers' algorithm, as in git diff)
 src/xlsx.js          PDF to Excel: rows and columns from word positions, numbers and dates
 src/pptx.js          PDF to PowerPoint: editable text over a picture of each page
 src/recent.js        recent files (file references in the browser's own storage)
+src/rating.js        the question about a rating in the Microsoft Store (after real use; Windows only)
 src/esign.js         signing with an eID card: the panel and the messages to Web eID
 src/pades.js         the PAdES signature: byte range, signed attributes, CMS
 src/asn1.js          DER helpers to read certificates and write CMS
@@ -157,6 +158,7 @@ python3 tests/review.py                   # comments in and out (XFDF, FDF, a re
 python3 tests/viewer.py                   # bookmarks, links, two pages, full screen, sidebar page tools, print, open, drop, save into the file
 python3 tests/doctools.py                 # background, attachments (also through a merge), limits on editing and a password to open read back with pikepdf, a password on many files, pictures as files, replace pages, a blank PDF
 python3 tests/navtools.py                 # bookmarks (added, renamed, moved, deleted, searched, from the headings, one per file, after Reverse), links (drawn, from addresses), page size, SnapShot and paste, PDF from the clipboard, polygons; saved files read back with PyMuPDF
+python3 tests/rating.py                   # the rating question: after a save on the third day of use, Store version and Windows browsers, Not now (a week), No thanks (two weeks), never after Rate it, not in read mode or outside Windows
 python3 tests/readmode.py                 # read mode (Ctrl+H) gives the pages the whole window, the hint bar only for tools with choices, regular labels, full screen reading in every layout
 python3 tests/viewtools.py                # one page at a time, cover page, reverse view, Text view, rulers and guides, loupe, word count, read aloud (device voices only), page transitions read back with pikepdf, Favourites
 python3 tests/signatures.py               # Signatures panel on pyHanko-signed PDFs: RSA, EC, RSA-PSS, a changed file, a damaged signature
