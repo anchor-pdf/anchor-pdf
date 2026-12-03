@@ -9,6 +9,7 @@ import { h, icon, toast, openPanel, panelId, hexToRgb, baseName, debounce } from
 import { scrollToRect, select, COMMENT_TYPES, setHideComments, MARK_NAMES, openComment, flashRect } from "./viewer.js";
 
 import { commentAuthor, setCommentAuthor as setAuthor } from "./export.js";
+import { STATUSES, statusLabel, statusRecord, importComments, exportComments } from "./review.js";
 
 const fileComments = new Map(); // source id -> the file's own comments, as the engine lists them
 
@@ -70,10 +71,19 @@ export async function gatherComments() {
     const objs = state.objects[p.key] || [];
     const gone = new Set(objs.filter((o) => o.type === "delannot").map((o) => o.i));
     const items = [];
-    const file = (fileComments.get(p.src) || []).filter((a) => a.page === p.index && !a.hidden && !gone.has(a.i));
+    const all = (fileComments.get(p.src) || []).filter((a) => a.page === p.index);
+    // review statuses: hidden replies with /State (the latest counts), then the ones set here
+    const status = new Map();
+    for (const a of all) {
+      if (!a.state || a.irt == null || (a.stateModel && a.stateModel !== "Review")) continue;
+      const cur = status.get(a.irt);
+      if (!cur || (a.date || 0) >= (cur.date || 0)) status.set(a.irt, { state: a.state, date: a.date });
+    }
+    for (const o of objs) if (o.type === "annotstate") status.set(o.i, { state: o.state, date: o.created });
+    const file = all.filter((a) => !a.hidden && !a.state && !gone.has(a.i));
     const byIndex = new Map();
     for (const a of file) {
-      const it = { file: a, kind: kindOfFile(a), who: a.author || "", date: a.date, color: hex(a.color), quote: a.marked || "", text: a.contents || "", box: a.rect, replies: [] };
+      const it = { file: a, kind: kindOfFile(a), who: a.author || "", date: a.date, color: hex(a.color), quote: a.marked || "", text: a.contents || "", box: a.rect, replies: [], status: status.get(a.i)?.state };
       byIndex.set(a.i, it);
     }
     for (const a of file) {
@@ -87,7 +97,7 @@ export async function gatherComments() {
     const author = commentAuthor();
     for (const o of objs) {
       if (!COMMENT_TYPES.has(o.type)) continue;
-      items.push({ ours: o, kind: kindOfOurs(o), who: author, date: o.modified || o.created, color: o.color || (o.type === "note" ? "#ffd400" : ""), quote: "", text: o.text || "", box: oursBox(o), replies: [] });
+      items.push({ ours: o, kind: kindOfOurs(o), who: author, date: o.modified || o.created, color: o.color || (o.type === "note" ? "#ffd400" : ""), quote: "", text: o.text || "", box: oursBox(o), replies: [], status: o.status?.state });
     }
     const marks = items.filter((it) => it.ours?.type === "highlight");
     if (marks.length) {
@@ -119,12 +129,15 @@ export function commentsPanel(hooks) {
   const name = h("input", { type: "text", value: commentAuthor(), placeholder: t("Your name"), autocomplete: "name", maxlength: "80" });
   name.addEventListener("change", () => { setAuthor(name.value.trim()); render(); });
   const summary = h("button", { type: "button", class: "secondary", onclick: () => makeSummary(hooks) }, icon("summary", 18), t("Summary as PDF"));
+  const exp = h("button", { type: "button", class: "secondary", onclick: () => exportComments() }, icon("export", 18), t("Export"));
+  const imp = h("button", { type: "button", class: "secondary", onclick: () => importComments() }, icon("import", 18), t("Import"));
 
   async function render() {
     const groups = await gatherComments();
     if (panelId() !== "comments") return;
     hide.checked = state.hideComments;
     summary.disabled = !count(groups);
+    exp.disabled = !count(groups);
     if (!groups.length) {
       list.replaceChildren(h("p", { class: "muted" }, t("No comments yet. Highlight words, or use Comment to stick a note, a text box or a callout on the page.")));
       return;
@@ -151,13 +164,23 @@ export function commentsPanel(hooks) {
       toast(t("Comment deleted. Ctrl+Z brings it back."));
     };
     const meta = [it.who, when(it.date)].filter(Boolean).join(" · ");
+    const setStatus = (value) => {
+      const rec = statusRecord(value);
+      if (it.ours) editObjects(g.key, t("Set status"), (l) => { const o = l.find((x) => x.id === it.ours.id); if (!o) return; if (value === "None") delete o.status; else o.status = rec; });
+      else editObjects(g.key, t("Set status"), (l) => l.push({ ...rec, id: "st-" + rec.id, type: "annotstate", i: it.file.i }));
+    };
+    const shownStatus = it.status && it.status !== "None" ? it.status : null;
+    const statusSel = h("select", { class: "cm-state", "aria-label": t("Status"), title: t("Status"), onchange: (e) => setStatus(e.target.value) },
+      STATUSES().map(([k, label]) => h("option", { value: k, selected: (it.status || "None") === k }, label)));
     return h("div", { class: "cm-item" + (it.file ? " from-file" : "") },
       h("button", { type: "button", class: "cm-go", onclick: go, title: t("Show it on the page") },
-        h("span", { class: "cm-head" }, h("span", { class: "cm-dot", style: { background: it.color || "var(--muted)" } }), h("strong", {}, it.kind), meta ? h("span", { class: "muted" }, meta) : null),
+        h("span", { class: "cm-head" }, h("span", { class: "cm-dot", style: { background: it.color || "var(--muted)" } }), h("strong", {}, it.kind),
+          shownStatus ? h("span", { class: "cm-status s-" + shownStatus.toLowerCase() }, statusLabel(shownStatus)) : null, meta ? h("span", { class: "muted" }, meta) : null),
         it.quote ? h("span", { class: "cm-quote" }, `“${it.quote}”`) : null,
         it.text ? h("span", { class: "cm-text" }, it.text) : null,
         ...it.replies.map((r) => h("span", { class: "cm-reply" }, h("strong", {}, (r.who || t("Reply")) + ": "), r.text))),
       h("span", { class: "cm-acts" },
+        statusSel,
         it.ours ? h("button", { type: "button", class: "icon ghost", title: t("Change the words"), "aria-label": t("Change the words"), onclick: () => { go(); openComment(g.key, it.ours.id); } }, icon("edittext", 16)) : null,
         h("button", { type: "button", class: "icon ghost danger", title: t("Delete comment"), "aria-label": t("Delete comment"), onclick: del }, icon("trash", 16))));
   }
@@ -167,7 +190,7 @@ export function commentsPanel(hooks) {
     id: "comments",
     title: t("Comments"),
     body: [
-      h("div", { class: "cm-tools" }, h("label", { class: "check" }, hide, t("Hide comments on the page")), summary),
+      h("div", { class: "cm-tools" }, h("label", { class: "check" }, hide, t("Hide comments on the page")), h("div", { class: "cm-buttons" }, summary, exp, imp)),
       h("label", { class: "cm-name" }, t("Your name on new comments"), name),
       list,
     ],
@@ -190,7 +213,7 @@ export async function makeSummary(hooks) {
     groups: groups.map((g) => ({
       heading: t("Page {n}", { n: g.n }),
       items: g.items.map((it) => ({
-        kind: it.kind,
+        kind: it.status && it.status !== "None" ? `${it.kind} (${statusLabel(it.status)})` : it.kind,
         who: [it.who, when(it.date)].filter(Boolean).join(" · "),
         color: it.color ? hexToRgb(it.color) : null,
         quote: it.quote,

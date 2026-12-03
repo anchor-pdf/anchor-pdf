@@ -928,7 +928,14 @@ dialog.writer::backdrop { background: transparent; }
 .cm-quote { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
 .cm-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cm-reply { padding-left: 10px; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
-.cm-acts { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
+.cm-acts { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; padding: 4px; }
+.cm-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.cm-state { font-size: calc(12px * var(--text-scale, 1)); padding: 2px 4px; min-height: 0; height: auto; max-width: 9.5em; }
+.cm-status { font-size: calc(11.5px * var(--text-scale, 1)); font-weight: 600; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; }
+.cm-status.s-accepted, .cm-status.s-completed { color: light-dark(#166534, #86efac); background: light-dark(#dcfce7, #14532d); }
+.cm-status.s-rejected { color: light-dark(#991b1b, #fca5a5); background: light-dark(#fee2e2, #7f1d1d); }
+.cm-status.s-cancelled { color: light-dark(#3f3f46, #d4d4d8); background: light-dark(#f4f4f5, #27272a); }
+.rv-formats { display: grid; gap: 8px; margin-top: 10px; }
 
 /* ---------- header and footer, page labels ---------- */
 .seg.wide { display: grid; grid-template-columns: 1fr 1fr; }

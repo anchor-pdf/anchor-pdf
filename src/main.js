@@ -30,6 +30,7 @@ import { signaturesPanel, signerNames } from "./sigcheck.js";
 import { buildPdf } from "./export.js";
 import { parseEInvoice, invoicePdf, invoiceFileName, attachmentBytes, isXmlFile, EInvoiceError } from "./einvoice.js";
 import { openWriter } from "./writer.js";
+import { importComments, exportComments, mailComments, exportFormData, importFormData, collectAnswers, findFormFields } from "./review.js";
 
 const app = $("#app");
 let pendingIntent = null;
@@ -299,6 +300,13 @@ function commandList() {
     { label: t("Cloud"), keys: ["cloud", "revision cloud", "cloudy border"], icon: "cloud", when: doc, run: () => RB_EXTRA.cloud.run() },
     { label: t("Comments: list, jump to, delete"), keys: ["comments", "annotations", "review", "comment list", "notes list", "markup list"], icon: "comments", when: doc, run: openComments },
     { label: t("Summary of the comments as a PDF"), keys: ["summary", "comment summary", "summarize comments", "summarise comments", "list comments", "print comments"], icon: "summary", when: doc, run: () => makeSummary(commentHooks) },
+    { label: t("Import comments: from an XFDF or FDF file, or a reviewer's copy of the PDF"), keys: ["import comments", "merge comments", "xfdf", "fdf", "reviewer", "review", "combine comments"], icon: "import", when: doc, run: () => importComments() },
+    { label: t("Export comments as an XFDF or FDF file"), keys: ["export comments", "save comments", "xfdf", "fdf", "comments file"], icon: "export", when: doc, run: () => exportComments() },
+    { label: t("Send the comments by e-mail"), keys: ["email comments", "mail comments", "send comments", "fdf via email", "e-mail review"], icon: "mailcomments", when: doc, run: () => mailComments(reviewHooks) },
+    { label: t("Find the fields of a form automatically"), keys: ["form field recognition", "detect fields", "auto fields", "recognize form", "fillable", "make fillable", "flat form", "scanned form"], icon: "findfields", when: doc, run: () => findFormFields(reviewHooks) },
+    { label: t("Import form data"), keys: ["import data", "fill from file", "xfdf", "fdf", "csv", "form data"], icon: "import", when: () => state.pages.length > 0 && hasForm(), run: () => importFormData() },
+    { label: t("Export form data"), keys: ["export data", "save answers", "xfdf", "fdf", "csv", "form data"], icon: "export", when: () => state.pages.length > 0 && (hasForm() || fieldCount() > 0), run: () => exportFormData() },
+    { label: t("Collect the answers of many filled-in forms in a spreadsheet"), keys: ["form to sheet", "collect", "combine answers", "excel", "spreadsheet", "responses", "survey"], icon: "table", run: () => collectAnswers() },
     { label: state.hideComments ? t("Show comments") : t("Hide comments"), keys: ["hide comments", "show comments", "hide annotations", "clean view"], icon: "eyeoff", when: doc, run: () => setHideComments(!state.hideComments) },
     tool("draw", t("Draw"), ["pen", "freehand", "ink", "pencil", "scribble"]),
     tool("shapes", t("Shapes"), ["rectangle", "circle", "arrow", "line", "box", "square"]),
@@ -495,6 +503,13 @@ const RB_EXTRA = {
   cloud: { label: () => t("Cloud"), icon: "cloud", run: () => { state.style.shape.kind = "cloud"; activateTool(toolById("shapes")); renderCtx(); renderRail(); }, on: () => state.tool === "shapes" && state.view === "edit" && state.style.shape.kind === "cloud" },
   comments: { label: () => t("Comments"), icon: "comments", run: openComments, on: () => panelId() === "comments" },
   summary: { label: () => t("Summary"), icon: "summary", run: () => makeSummary(commentHooks) },
+  importcomments: { label: () => t("Import comments"), icon: "import", run: () => importComments() },
+  exportcomments: { label: () => t("Export comments"), icon: "export", run: () => exportComments() },
+  mailcomments: { label: () => t("Send comments"), icon: "mailcomments", run: () => mailComments(reviewHooks) },
+  findfields: { label: () => t("Find fields"), icon: "findfields", run: () => findFormFields(reviewHooks) },
+  importdata: { label: () => t("Import data"), icon: "import", run: () => importFormData(), enabled: () => hasForm() },
+  exportdata: { label: () => t("Export data"), icon: "export", run: () => exportFormData(), enabled: () => hasForm() || fieldCount() > 0 },
+  collectdata: { label: () => t("Collect answers"), icon: "table", run: () => collectAnswers(), always: true },
   hidecomments: { label: () => t("Hide comments"), icon: "eyeoff", run: () => setHideComments(!state.hideComments), on: () => state.hideComments },
 };
 
@@ -536,6 +551,7 @@ function ribbonPick(tool) {
 }
 
 const commentHooks = { openPdf: (bytes, name) => openFiles([new File([bytes], name, { type: "application/pdf" })], { newTab: true }) };
+const reviewHooks = { sendFile: (file) => shareFile(file, t("Your file is ready to send.")), setTool: (id) => { setView("edit"); setTool(id); }, tryForm: () => tryForm() };
 function openComments() {
   setView("edit");
   togglePanel("comments", () => commentsPanel(commentHooks));
@@ -564,12 +580,14 @@ const RIBBON = () => [
     [t("Draw"), ["draw", "shapes", ".cloud"]],
     [t("Stamp"), ["stamp"]],
     [t("Comments"), ["comments", ".summary", ".hidecomments"]],
+    [t("Review"), [".importcomments", ".exportcomments", ".mailcomments"]],
   ]],
   ["sign", t("Fill & Sign"), [
     [t("Fill in"), ["fill", "text", ".clearform"]],
     [t("Sign"), ["sign", "esign"]],
     [t("Stamp"), ["stamp"]],
-    [t("Make a form"), ["fields", ".ftext", ".fcheck", ".fradio", ".fchoice", ".fdate", ".fsign"]],
+    [t("Make a form"), ["fields", "findfields", ".ftext", ".fcheck", ".fradio", ".fchoice", ".fdate", ".fsign"]],
+    [t("Form data"), [".importdata", ".exportdata", ".collectdata"]],
     [t("Check"), ["signatures"]],
   ]],
   ["protect", t("Protect"), [
@@ -1506,6 +1524,20 @@ async function sendByEmail() {
       if (err?.name === "AbortError") return; // the share window was closed
       // making the PDF took long enough for the browser to forget the click: one more click shares it
       if (err?.name === "NotAllowedError") return toast(t("Your PDF is ready to send."), "ok", 15000, { label: t("Send by e-mail"), run: share });
+      mailWithDownload(file);
+    }
+  };
+  if (navigator.canShare?.({ files: [file] })) return share();
+  mailWithDownload(file);
+}
+
+async function shareFile(file, readyText) {
+  const share = async () => {
+    try {
+      await navigator.share({ files: [file], title: file.name });
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      if (err?.name === "NotAllowedError") return toast(readyText, "ok", 15000, { label: t("Send by e-mail"), run: share });
       mailWithDownload(file);
     }
   };

@@ -418,5 +418,71 @@ check(pngs[0][1] === 0x50, "page to PNG");
   check(mu.loadPage(0).getWidgets()[5].getObject().get("AA").get("F").get("JS").asString().includes('AFDate_FormatEx("yyyy-mm-dd")'), "the date field checks its format");
 }
 
+
+// 22. comments in and out (XFDF, FDF), review status, merging a reviewer's copy, form data, finding fields
+{
+  const { commentsToXfdf, commentsToFdf, fieldsToXfdf, fieldsToFdf, rowsToCsv, parseCsv } = await import("../src/xfdf.js");
+  const flat = engine.open(read("flatform.pdf"), "flatform.pdf");
+  const objs = [
+    { type: "highlight", id: "h1", quads: [[72, 90, 130, 90, 72, 104, 130, 104]], color: [1, 0.85, 0.1], style: "highlight", text: "Spelled right?", author: "Mihai", created: Date.UTC(2026, 11, 3, 10),
+      status: { state: "Accepted", author: "Mihai", text: "Accepted set by Mihai", created: Date.UTC(2026, 11, 3, 11), id: "st1" } },
+    { type: "note", id: "n1", x: 450, y: 100, text: "A note", author: "Mihai" },
+  ];
+  const col = await engine.build({ pages: [{ src: flat.id, index: 0, key: "k0" }], objects: { k0: objs }, collect: "comments" });
+  const hl = col.comments.find((r) => r.type === "Highlight"), st = col.comments.find((r) => r.state);
+  check(col.comments.length === 3 && hl?.name === "anchor-h1" && hl.title === "Mihai" && hl.quads.length === 8, `comments as records: ${col.comments.map((r) => r.type + (r.state ? ":" + r.state : "")).join(", ")}`);
+  check(st && st.irt === "anchor-h1" && st.stateModel === "Review" && (st.flags & 2) === 2, "a review status is a hidden reply that points at its comment by name");
+  const xf = commentsToXfdf(col.comments, { href: "flatform.pdf", ids: col.ids });
+  check(xf.includes('<highlight page="0"') && xf.includes('state="Accepted"') && xf.includes('inreplyto="anchor-h1"') && xf.includes("<contents>Spelled right?</contents>"), "XFDF has the highlight, its words and its status");
+  const fdf = commentsToFdf(col.comments, { href: "flatform.pdf" });
+  check(new TextDecoder("latin1").decode(fdf.subarray(0, 9)) === "%FDF-1.2\n", "FDF starts with its own header");
+  const copy = engine.open(read("flatform.pdf"), "copy.pdf");
+  const imp = engine.importFdf(fdf, [[copy.id, 0]]);
+  check(imp.added[0]?.nums.length === 3 && engine.importFdf(fdf, [[copy.id, 0]]).added.length === 0, "an FDF file goes in once; the second time everything is already there");
+  check(engine.annots(copy.id).some((a) => a.state === "Accepted" && a.irt != null), "the status comes along");
+  engine.removeAnnots(copy.id, 0, imp.added[0].nums);
+  check(engine.annots(copy.id).length === 0, "undo takes the imported comments away");
+  const acro = engine.importFdf(read("comments.fdf"), [[copy.id, 0]]);
+  check(acro.added[0]?.nums.length === 2 && engine.annots(copy.id).find((a) => a.type === "Text")?.irt != null, "an FDF file as Acrobat writes it (no cross-reference table): a square and its reply");
+  check(engine.addAnnots(copy.id, 0, col.comments).length === 3 && engine.addAnnots(copy.id, 0, col.comments).length === 0, "XFDF records go on the page once");
+  const saved = new mupdf.PDFDocument((await engine.build({ pages: [{ src: copy.id, index: 0, key: "x" }], objects: {} })).bytes);
+  const hl2 = saved.loadPage(0).getAnnotations().find((a) => a.getType() === "Highlight");
+  check(hl2 && hl2.getContents() === "Spelled right?" && hl2.getObject().get("AP").isDictionary(), "an imported highlight is saved with its look");
+  const rev = engine.open((await engine.build({ pages: [{ src: flat.id, index: 0, key: "k0" }], objects: { k0: objs } })).bytes, "reviewer.pdf");
+  const mine = engine.open(read("flatform.pdf"), "mine.pdf");
+  check(engine.mergeComments(rev.id, [[mine.id, 0]]).added[0]?.nums.length === 3 && engine.mergeComments(rev.id, [[mine.id, 0]]).added.length === 0, "a reviewer's copy merges once");
+  // form data
+  const form = engine.open(read("form.pdf"), "form.pdf");
+  const fv = engine.fieldValues(form.id).fields;
+  const second = fv.find((f) => f.name === "gender").states[1];
+  const filled = engine.fillFields(form.id, { fullname: "Alex Morgan", agree: "Yes", gender: second, nosuch: "x" });
+  const fv2 = engine.fieldValues(form.id).fields;
+  check(fv2.find((f) => f.name === "fullname").value === "Alex Morgan" && fv2.find((f) => f.name === "agree").value !== "Off" && fv2.find((f) => f.name === "gender").value === second, "form data fills text, a check box and a radio group");
+  check(filled.found.join(",") === "fullname,agree,gender", "names that are not in the form are reported");
+  engine.setWidgets(form.id, filled.before);
+  const fv3 = engine.fieldValues(form.id).fields;
+  check(fv3.find((f) => f.name === "fullname").value === "" && fv3.find((f) => f.name === "agree").value === "Off" && fv3.find((f) => f.name === "gender").value === "Off", "undo empties them again, the radio group too");
+  const ff = fieldsToFdf(fv2, { href: "form.pdf" });
+  const back = engine.importFdf(ff, [[form.id, 0]], false).fields;
+  check(back.find((f) => f.name === "fullname")?.value === "Alex Morgan" && back.find((f) => f.name === "agree")?.value === "Yes", "form data written as FDF reads back");
+  check(fieldsToXfdf(fv2).includes('<field name="fullname"><value>Alex Morgan</value></field>'), "form data as XFDF");
+  const rows = parseCsv(rowsToCsv(["fullname", "city"], [["Alex Morgan", 'Main "1", Town']]));
+  check(rows[1][1] === 'Main "1", Town' && parseCsv("a;b\n1;2\n")[1][1] === "2", "CSV round trip, also with semicolons");
+  const nf = await engine.build({ pages: [{ src: flat.id, index: 0, key: "k0" }], objects: { k0: [{ type: "field", kind: "text", name: "Full name", x: 135, y: 86, w: 265, h: 18, value: "Sam" }] }, collect: "fields" });
+  check(nf.fields.length === 1 && nf.fields[0].value === "Sam", "a new field's value is read before the file is saved");
+  // finding fields
+  const found = engine.detectFields(flat.id, 0);
+  const want = "text:Full name,date:Date of birth,text:E-mail,text:City,text:Postcode,check:I agree to the terms,check:Send me the newsletter,text:Comments,text:Company,text:VAT number,text:Phone,sign:Signature,date:Date";
+  check(found.fields.map((f) => f.kind + ":" + f.label).join(",") === want, `a flat form: every answer line, box, cell and check box, named after its label (${found.fields.length})`);
+  check(!found.fields.some((f) => /Section/.test(f.label)), "a rule under a heading is not an answer line");
+  const scan = engine.open(read("flatform-scan.pdf"), "scan.pdf");
+  const fs = engine.detectFields(scan.id, 0);
+  check(fs.scan && fs.fields.length === 13 && fs.fields.filter((f) => f.kind === "check").length === 2, `the same form as a scan: ${fs.fields.length} fields from its pixels, 2 check boxes`);
+  const words = engine.words(flat.id, 0)[0].words.map((x) => ({ text: x.t, x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }));
+  await engine.addTextLayer(scan.id, 0, words, 595.28, 841.89);
+  const fo = engine.detectFields(scan.id, 0);
+  check(fo.fields.map((f) => f.kind + ":" + f.label).join(",") === want, "a scan with a text layer (OCR) gets the labels too");
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
 process.exit(failures ? 1 : 0);

@@ -3,6 +3,7 @@
 // It runs inside a Web Worker in the browser (see worker.js) and in Node for the tests.
 // Nothing here talks to the network: files only ever come from, and go back to, the user.
 import { cloudSegments, caretBox } from "./geom.js";
+import { findFields, rasterShapes } from "./formscan.js";
 
 export const FONT_FILES = {
   sans: "LiberationSans-Regular.ttf",
@@ -193,6 +194,13 @@ export function createEngine(mupdf, host) {
 
   /* ---------- reading pages ---------- */
 
+  const isReply = (a) => {
+    try {
+      const o = a.getObject();
+      return o.get("IRT").isIndirect() && nameOf(o.get("Subtype")) === "Text" && nameOf(o.get("RT")) !== "Group";
+    } catch { return false; }
+  };
+
   // Renders one page at `scale` (1 = 72 dpi) to RGBA pixels, white background.
   function render(id, index, scale, opts = {}) {
     const page = entry(id).doc.loadPage(index);
@@ -203,8 +211,9 @@ export function createEngine(mupdf, host) {
     pix.clear(255);
     const dev = new mupdf.DrawDevice(mupdf.Matrix.identity, pix);
     const m = mupdf.Matrix.concat(mupdf.Matrix.translate(-b[0], -b[1]), mupdf.Matrix.scale(scale, scale));
-    // Comments of the file that the user deleted (not saved yet) stay off the screen.
-    const hide = opts.hide?.length ? page.getAnnotations().filter((a, i) => opts.hide.includes(i)) : [];
+    // Comments of the file that the user deleted (not saved yet) stay off the screen, and so do replies:
+    // like other PDF apps, a reply shows in the Comments panel with its comment, not as a note of its own.
+    const hide = page.getAnnotations().filter((a, i) => opts.hide?.includes(i) || isReply(a));
     for (const a of hide) a.setHiddenForEditing(true);
     try {
       if (opts.annots === false) { // "Hide comments": the page and its form fields only
@@ -637,7 +646,8 @@ export function createEngine(mupdf, host) {
       list.forEach((a, i) => {
         const type = tryGet(() => a.getType(), "");
         if (!type || NOT_COMMENTS.has(type)) return;
-        const date = tryGet(() => a.getModificationDate()) || tryGet(() => a.getCreationDate());
+        const real = (d) => (d && Number.isFinite(d.getTime()) && d.getTime() > 0 ? d : null); // no date: not 1 January 1970
+        const date = real(tryGet(() => a.getModificationDate())) || real(tryGet(() => a.getCreationDate()));
         const item = {
           page: p, i, type,
           intent: tryGet(() => a.getIntent(), ""),
@@ -648,6 +658,9 @@ export function createEngine(mupdf, host) {
           color: tryGet(() => a.getColor(), []),
           hidden: (tryGet(() => a.getFlags(), 0) & 2) !== 0,
         };
+        const o = a.getObject();
+        const state = strOf(o.get("State"));
+        if (state) { item.state = state; item.stateModel = strOf(o.get("StateModel")) || "Review"; }
         const irt = tryGet(() => a.getObject().get("IRT"));
         if (irt && irt.isIndirect()) item.irt = nums.indexOf(irt.asIndirect());
         if (TEXT_MARKUP.has(type)) {
@@ -801,6 +814,16 @@ export function createEngine(mupdf, host) {
     else if (type === "checkbox" || type === "radiobutton") {
       const on = widgetInfo(w, i).checked;
       if (Boolean(value) !== on) w.toggle();
+      // a radio button that may not be switched off (most): no choice in its group, set directly
+      if (!value && widgetInfo(w, i).checked) {
+        const off = entry(id).doc.newName("Off");
+        const o = w.getObject();
+        const parent = o.get("Parent");
+        (parent.isDictionary() ? parent : o).put("V", off);
+        const kids = parent.isDictionary() ? parent.get("Kids") : null;
+        if (kids && kids.isArray()) for (let k = 0; k < kids.length; k++) kids.get(k).put("AS", off);
+        else o.put("AS", off);
+      }
     }
     w.update();
     page.update();
@@ -1159,10 +1182,13 @@ export function createEngine(mupdf, host) {
 
   // Comments carry the moment they were made and last changed; without them other apps show a
   // nonsense date (Foxit showed 23 March 1698). Objects from before 1.18 have no time: they get "now".
-  function dateComment(annot, o) {
+  function dateComment(annot, o, part = "") {
     const made = new Date(Number.isFinite(o.created) ? o.created : Date.now());
     annot.setCreationDate(made);
     annot.setModificationDate(Number.isFinite(o.modified) ? new Date(o.modified) : made);
+    // a name (/NM) of its own, so replies, statuses and comments files (XFDF) can point at it
+    const id = String(o.nm || o.id || "").replace(/[^A-Za-z0-9_-]/g, "") || Math.random().toString(36).slice(2, 12);
+    annot.getObject().put("NM", "(anchor-" + id + part + ")");
   }
 
   const MARKUP = { underline: "Underline", strike: "StrikeOut", squiggly: "Squiggly", replace: "StrikeOut" };
@@ -1174,9 +1200,9 @@ export function createEngine(mupdf, host) {
     if (o.opacity != null) annot.setOpacity(o.opacity);
     annot.setAuthor(o.author || "Anchor PDF");
     if (o.text && o.style !== "replace") annot.setContents(o.text);
-    dateComment(annot, o);
+    dateComment(annot, o, o.style === "replace" ? "-strike" : "");
     annot.update();
-    if (o.style !== "replace") return;
+    if (o.style !== "replace") return annot;
     // Replace text, written the way Acrobat and Foxit write it: a caret with the new words after the last
     // struck-out word, and the strike-out grouped under that caret.
     const q = o.quads[o.quads.length - 1];
@@ -1185,6 +1211,7 @@ export function createEngine(mupdf, host) {
     so.put("IRT", c.getObject());
     so.put("RT", doc.newName("Group"));
     so.put("IT", doc.newName("StrikeOutTextEdit"));
+    return c;
   }
 
   // Insert text: a caret (^) where the words go in, holding those words.
@@ -1215,6 +1242,7 @@ export function createEngine(mupdf, host) {
     annot.setAuthor(o.author || "Anchor PDF");
     dateComment(annot, o);
     annot.update();
+    return annot;
   }
 
   function note(page, o) {
@@ -1225,6 +1253,7 @@ export function createEngine(mupdf, host) {
     annot.setAuthor(o.author || "Anchor PDF");
     dateComment(annot, o);
     annot.update();
+    return annot;
   }
 
   // Removes comments that were already in the file, by their place in the page's list of annotations,
@@ -1249,6 +1278,537 @@ export function createEngine(mupdf, host) {
     // pop-ups are not in that list: take them out of /Annots directly
     const arr = page.getObject().get("Annots");
     if (arr.isArray()) for (let k = arr.length - 1; k >= 0; k--) if (arr.get(k).isIndirect() && nums.has(arr.get(k).asIndirect())) arr.delete(k);
+  }
+
+  // A review status (Accepted, Rejected, Cancelled, Completed, or None): the way Acrobat and Foxit keep it,
+  // as a hidden reply to the comment with /State and /StateModel.
+  function addStatus(page, parent, s) {
+    const annot = page.createAnnotation("Text");
+    const b = parent.getBounds();
+    annot.setRect([b[0], b[1], b[0] + 20, b[1] + 20]);
+    annot.setContents(s.text || s.state);
+    annot.setAuthor(s.author || "Anchor PDF");
+    dateComment(annot, { created: s.created, modified: s.created, id: s.id });
+    const o = annot.getObject();
+    o.put("IRT", parent.getObject());
+    o.put("State", "(" + s.state + ")");
+    o.put("StateModel", "(" + (s.model || "Review") + ")");
+    annot.setFlags(2 | 4 | 8 | 16); // hidden, print, no zoom, no rotate
+    annot.update();
+  }
+
+  /* ---------- comments in and out: XFDF and FDF (xfdf.js), reviewers' copies ---------- */
+
+  const COMMENT_SUBTYPES = new Set(["Text", "FreeText", "Line", "Square", "Circle", "Polygon", "PolyLine", "Highlight", "Underline", "Squiggly", "StrikeOut", "Stamp", "Caret", "Ink"]);
+  const strOf = (o) => {
+    try {
+      if (!o || o.isNull()) return "";
+      if (o.isString()) return o.asString();
+      if (o.isName()) return o.asName();
+    } catch { /* not readable */ }
+    return "";
+  };
+  const numsOf = (o) => {
+    try {
+      if (!o || !o.isArray()) return null;
+      const a = [];
+      for (let i = 0; i < o.length; i++) { const v = o.get(i); if (v.isNumber()) a.push(v.asNumber()); }
+      return a;
+    } catch { return null; }
+  };
+  const toRgb = (c) => {
+    if (!c || !c.length) return null;
+    if (c.length === 1) return [c[0], c[0], c[0]];
+    if (c.length === 4) return [(1 - c[0]) * (1 - c[3]), (1 - c[1]) * (1 - c[3]), (1 - c[2]) * (1 - c[3])];
+    return c.slice(0, 3);
+  };
+  // A comment's name (/NM): its own, or one made from its object number (the same within one export).
+  const nmOf = (o) => strOf(o.get("NM")) || "anchor-obj-" + (o.isIndirect() ? o.asIndirect() : Math.random().toString(36).slice(2, 10));
+
+  // One comment as a plain record (xfdf.js): the numbers as the file has them (PDF space).
+  function annotRecord(o, page) {
+    const r = { page, type: nameOf(o.get("Subtype")), rect: numsOf(o.get("Rect")), name: nmOf(o) };
+    const c = toRgb(numsOf(o.get("C")));
+    if (c) r.color = c;
+    const ic = toRgb(numsOf(o.get("IC")));
+    if (ic) r.interior = ic;
+    const ca = o.get("CA");
+    if (ca.isNumber()) r.opacity = ca.asNumber();
+    const f = o.get("F");
+    if (f.isNumber()) r.flags = f.asNumber();
+    for (const [k, key] of [["T", "title"], ["Subj", "subject"], ["M", "date"], ["CreationDate", "creation"], ["Contents", "contents"], ["State", "state"], ["StateModel", "stateModel"], ["DA", "da"], ["DS", "ds"]]) {
+      const s = strOf(o.get(k));
+      if (s) r[key] = s;
+    }
+    const irt = o.get("IRT");
+    if (irt.isIndirect()) { r.irt = nmOf(irt); r.rt = nameOf(o.get("RT")) === "Group" ? "Group" : "R"; }
+    const icon = nameOf(o.get("Name"));
+    if (icon) r.icon = icon;
+    const quads = numsOf(o.get("QuadPoints"));
+    if (quads && quads.length >= 8) r.quads = quads;
+    const ink = o.get("InkList");
+    if (ink.isArray()) {
+      r.ink = [];
+      for (let i = 0; i < ink.length; i++) { const g = numsOf(ink.get(i)); if (g && g.length >= 2) r.ink.push(g); }
+    }
+    const v = numsOf(o.get("Vertices"));
+    if (v && v.length >= 4) r.vertices = v;
+    const l = numsOf(o.get("L"));
+    if (l && l.length === 4) r.line = l;
+    const le = o.get("LE");
+    if (le.isArray()) r.le = [nameOf(le.get(0)) || "None", nameOf(le.get(1)) || "None"];
+    else if (le.isName()) r.le = [le.asName()];
+    const bs = o.get("BS");
+    if (bs.isDictionary()) {
+      const w = bs.get("W");
+      if (w.isNumber()) r.width = w.asNumber();
+      const s = nameOf(bs.get("S"));
+      if (s) r.bstyle = s;
+      const d = numsOf(bs.get("D"));
+      if (d && d.length) r.dash = d;
+    } else {
+      const b = numsOf(o.get("Border"));
+      if (b && b.length >= 3) r.width = b[2];
+    }
+    const q = o.get("Q");
+    if (q.isNumber()) r.q = q.asNumber();
+    const cl = numsOf(o.get("CL"));
+    if (cl && cl.length >= 4) r.callout = cl;
+    const it = nameOf(o.get("IT"));
+    if (it) r.intent = it;
+    const rd = numsOf(o.get("RD"));
+    if (rd && rd.length === 4) r.rd = rd;
+    const sy = nameOf(o.get("Sy"));
+    if (sy) r.sy = sy;
+    const rot = o.get("Rotate");
+    if (rot.isNumber() && rot.asNumber()) r.rotation = rot.asNumber();
+    const open = o.get("Open");
+    if (open.isBoolean()) r.open = open.asBoolean();
+    return r;
+  }
+
+  // Every comment of a document (also the hidden status replies), page by page.
+  function annotRecords(doc) {
+    const out = [];
+    for (let p = 0, n = doc.countPages(); p < n; p++) {
+      const arr = doc.findPage(p).get("Annots");
+      if (!arr.isArray()) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const o = arr.get(i);
+        if (!COMMENT_SUBTYPES.has(nameOf(o.get("Subtype")))) continue;
+        try { out.push(annotRecord(o, p)); } catch { /* a comment that cannot be read is left out */ }
+      }
+    }
+    return out;
+  }
+
+  // The file's ID (two byte strings), as hex, for the <ids> of XFDF and the /ID of FDF.
+  function fileIds(doc) {
+    try {
+      const id = doc.getTrailer().get("ID");
+      if (!id.isArray() || !id.length) return null;
+      const hexOf = (o) => [...o.asByteString()].map((ch) => (ch.charCodeAt(0) & 255).toString(16).padStart(2, "0")).join("").toUpperCase();
+      return [hexOf(id.get(0)), hexOf(id.length > 1 ? id.get(1) : id.get(0))];
+    } catch { return null; }
+  }
+
+  // Comments read from an XFDF file, put on one page. Skips one the page already has (same name).
+  // Returns the object numbers of the new ones (undo takes them away with removeAnnots).
+  function addAnnots(id, index, recs) {
+    const { doc } = entry(id);
+    const page = doc.loadPage(index);
+    const byName = new Map();
+    for (const a of page.getAnnotations()) { const nm = strOf(a.getObject().get("NM")); if (nm) byName.set(nm, a.getObject()); }
+    const str = (s) => doc.newString(String(s));
+    const made = [];
+    for (const r of recs) {
+      if (!COMMENT_SUBTYPES.has(r.type) || !r.rect || r.rect.length !== 4) continue;
+      if (r.name && byName.has(r.name)) continue;
+      let annot;
+      try { annot = page.createAnnotation(r.type); } catch { continue; }
+      const o = annot.getObject();
+      o.put("Rect", r.rect);
+      if (r.color) o.put("C", r.color);
+      if (r.interior) o.put("IC", r.interior);
+      if (r.opacity != null) o.put("CA", r.opacity);
+      o.put("F", r.flags ?? 4);
+      const nm = r.name || `anchor-${Date.now().toString(36)}-${made.length}`;
+      o.put("NM", str(nm));
+      if (r.title) o.put("T", str(r.title));
+      if (r.subject) o.put("Subj", str(r.subject));
+      if (r.date) o.put("M", str(r.date));
+      if (r.creation) o.put("CreationDate", str(r.creation));
+      if (r.contents != null) o.put("Contents", str(r.contents));
+      if (r.state) o.put("State", str(r.state));
+      if (r.stateModel) o.put("StateModel", str(r.stateModel));
+      if (r.icon) o.put("Name", doc.newName(r.icon));
+      if (r.quads) o.put("QuadPoints", r.quads);
+      if (r.ink) o.put("InkList", r.ink);
+      if (r.vertices) o.put("Vertices", r.vertices);
+      if (r.line) o.put("L", r.line);
+      if (r.le) o.put("LE", r.type === "FreeText" ? doc.newName(r.le[0] || "None") : r.le.map((x) => doc.newName(x || "None")));
+      if (r.width != null || r.bstyle || r.dash) {
+        const bs = doc.newDictionary();
+        if (r.width != null) bs.put("W", r.width);
+        if (r.bstyle) bs.put("S", doc.newName(r.bstyle));
+        if (r.dash) bs.put("D", r.dash);
+        o.put("BS", bs);
+      }
+      if (r.q != null) o.put("Q", r.q);
+      if (r.da) o.put("DA", str(r.da));
+      if (r.ds) o.put("DS", str(r.ds));
+      if (r.callout) o.put("CL", r.callout);
+      if (r.intent) o.put("IT", doc.newName(r.intent));
+      if (r.rd) o.put("RD", r.rd);
+      if (r.sy) o.put("Sy", doc.newName(r.sy));
+      if (r.rotation) o.put("Rotate", r.rotation);
+      if (r.open != null) o.put("Open", Boolean(r.open));
+      byName.set(nm, o);
+      made.push({ annot, o, r });
+    }
+    for (const { o, r } of made) {
+      if (!r.irt) continue;
+      const parent = byName.get(r.irt);
+      if (parent) { o.put("IRT", parent); o.put("RT", doc.newName(r.rt === "Group" ? "Group" : "R")); }
+    }
+    for (const { annot } of made) { try { annot.update(); } catch { /* other apps draw it from its numbers */ } }
+    page.update();
+    return made.map(({ o }) => o.asIndirect());
+  }
+
+  // Takes comments off a page again by object number (undo of an import), with their pop-ups.
+  function removeAnnots(id, index, nums) {
+    const page = entry(id).doc.loadPage(index);
+    const set = new Set(nums);
+    for (const a of page.getAnnotations()) {
+      const pop = a.getObject().get("Popup");
+      if (set.has(a.getObject().asIndirect()) && pop.isIndirect()) set.add(pop.asIndirect());
+    }
+    for (let k = 0; k < 2000; k++) {
+      const a = page.getAnnotations().find((x) => set.has(x.getObject().asIndirect()));
+      if (!a) break;
+      page.deleteAnnotation(a);
+    }
+    const arr = page.getObject().get("Annots");
+    if (arr.isArray()) for (let k = arr.length - 1; k >= 0; k--) if (arr.get(k).isIndirect() && set.has(arr.get(k).asIndirect())) arr.delete(k);
+    page.update();
+    return nums.length;
+  }
+
+  // What tells two comments apart when neither has a name.
+  const lookOf = (o) => [nameOf(o.get("Subtype")), (numsOf(o.get("Rect")) || []).map((v) => Math.round(v)).join(","), strOf(o.get("Contents")), strOf(o.get("T"))].join("|");
+
+  // Comments from another file (an FDF file, or a reviewer's copy of the PDF), copied onto pages of the open
+  // documents with their look (/AP) and their replies. items: [{ o, target: [src, index] }], all from one file.
+  // Skips the ones a page already has (same name, or same kind, place, words and author).
+  function graftComments(items) {
+    const groups = new Map();
+    for (const it of items) {
+      const k = it.target.join(":");
+      if (!groups.has(k)) groups.set(k, { src: it.target[0], index: it.target[1], list: [] });
+      groups.get(k).list.push(it.o);
+    }
+    const maps = new Map();
+    const added = [];
+    let skipped = 0;
+    for (const { src, index, list } of groups.values()) {
+      const { doc } = entry(src);
+      let map = maps.get(src);
+      if (!map) maps.set(src, (map = doc.newGraftMap()));
+      const page = doc.loadPage(index);
+      const have = new Set();
+      const byName = new Map();
+      for (const a of page.getAnnotations()) {
+        const o = a.getObject();
+        const nm = strOf(o.get("NM"));
+        if (nm) { have.add("nm:" + nm); byName.set(nm, o); }
+        have.add(lookOf(o));
+      }
+      const refs = new Map();
+      const made = [];
+      for (const so of list) {
+        const nm = strOf(so.get("NM"));
+        if ((nm && have.has("nm:" + nm)) || have.has(lookOf(so))) { skipped++; continue; }
+        let annot;
+        try { annot = page.createAnnotation(nameOf(so.get("Subtype"))); } catch { skipped++; continue; }
+        made.push({ annot, o: annot.getObject(), so });
+        if (so.isIndirect()) refs.set(so.asIndirect(), annot.getObject());
+        if (nm) have.add("nm:" + nm);
+      }
+      for (const { annot, o, so } of made) {
+        let ap = null;
+        so.forEach((v, key) => {
+          if (["P", "Page", "Popup", "Parent", "StructParent", "IRT"].includes(key)) return;
+          if (key === "AP") { ap = v; return; }
+          o.put(key, map.graftObject(v));
+        });
+        const irt = so.get("IRT");
+        if (irt.isIndirect() && refs.has(irt.asIndirect())) o.put("IRT", refs.get(irt.asIndirect()));
+        else if (irt.isIndirect() && byName.has(strOf(irt.get("NM")))) o.put("IRT", byName.get(strOf(irt.get("NM"))));
+        else o.delete("RT");
+        // drawn from its numbers first; then its own look goes back, so stamps and drawings stay as they were
+        try { annot.update(); } catch { /* keeps the copied look */ }
+        if (ap) o.put("AP", map.graftObject(ap));
+      }
+      page.update();
+      if (made.length) added.push({ src, index, nums: made.map(({ o }) => o.asIndirect()) });
+    }
+    return { added, skipped };
+  }
+
+  // An FDF file is written like a PDF: the engine reads it with its header changed (same length).
+  function readFdf(bytes) {
+    let b = new Uint8Array(bytes).slice();
+    const text = new TextDecoder("latin1").decode(b);
+    const at = text.slice(0, 1024).indexOf("%FDF-");
+    if (at < 0) throw new Error("not-fdf");
+    b[at + 1] = 0x50; b[at + 2] = 0x44; b[at + 3] = 0x46; // "%PDF-"
+    // FDF files rarely have a cross-reference table: one is added, so the engine reads the file without repairing it
+    if (!/startxref\s+\d+\s+%%EOF\s*$/.test(text)) {
+      const offsets = new Map();
+      for (const m of text.matchAll(/(^|[\r\n])(\d+)\s+0\s+obj\b/g)) offsets.set(Number(m[2]), m.index + m[1].length);
+      const root = /trailer[\s\S]*?\/Root\s+(\d+)\s+0\s+R/.exec(text);
+      if (offsets.size && root) {
+        const size = Math.max(...offsets.keys()) + 1;
+        const lines = ["xref", `0 ${size}`, "0000000000 65535 f\r"];
+        for (let n = 1; n < size; n++) lines.push(offsets.has(n) ? String(offsets.get(n)).padStart(10, "0") + " 00000 n\r" : "0000000000 00000 f\r");
+        const tail = `\n${lines.join("\n")}\ntrailer\n<</Size ${size}/Root ${root[1]} 0 R>>\nstartxref\n${b.length + 1}\n%%EOF\n`;
+        const extra = new Uint8Array(tail.length);
+        for (let i = 0; i < tail.length; i++) extra[i] = tail.charCodeAt(i);
+        const joined = new Uint8Array(b.length + extra.length);
+        joined.set(b); joined.set(extra, b.length);
+        b = joined;
+      }
+    }
+    const doc = mupdf.Document.openDocument(b, "application/pdf").asPDF();
+    let fdf = doc.getTrailer().get("Root").get("FDF");
+    for (let n = 1; !fdf.isDictionary() && n < doc.countObjects(); n++) {
+      const o = doc.newIndirect(n);
+      if (o.isDictionary() && o.get("FDF").isDictionary()) fdf = o.get("FDF");
+    }
+    if (!fdf.isDictionary()) { doc.destroy?.(); throw new Error("not-fdf"); }
+    return { doc, fdf };
+  }
+
+  function fdfFieldsOf(fdf) {
+    const out = [];
+    const walk = (arr, prefix) => {
+      if (!arr.isArray()) return;
+      for (let i = 0; i < arr.length; i++) {
+        const f = arr.get(i);
+        const t = strOf(f.get("T"));
+        const name = prefix && t ? prefix + "." + t : prefix || t;
+        const v = f.get("V");
+        if (!v.isNull() && name) {
+          if (v.isArray()) { const vals = []; for (let k = 0; k < v.length; k++) vals.push(strOf(v.get(k))); out.push({ name, value: vals }); }
+          else out.push({ name, value: strOf(v) });
+        }
+        walk(f.get("Kids"), name);
+      }
+    };
+    walk(fdf.get("Fields"), "");
+    return out;
+  }
+
+  // targets: for each page of the document as shown, [source id, page index]
+  function importFdf(bytes, targets, withComments = true) {
+    const { doc, fdf } = readFdf(bytes);
+    try {
+      const items = [];
+      const arr = fdf.get("Annots");
+      if (withComments && arr.isArray()) {
+        for (let i = 0; i < arr.length; i++) {
+          const o = arr.get(i);
+          if (!COMMENT_SUBTYPES.has(nameOf(o.get("Subtype")))) continue;
+          const p = o.get("Page");
+          const t = targets[Math.min(Math.max(0, p.isNumber() ? p.asNumber() : 0), targets.length - 1)];
+          if (t) items.push({ o, target: t });
+        }
+      }
+      const res = items.length ? graftComments(items) : { added: [], skipped: 0 };
+      res.comments = items.length;
+      res.fields = fdfFieldsOf(fdf);
+      return res;
+    } finally {
+      doc.destroy?.();
+    }
+  }
+
+  // The comments of a reviewer's copy (an open document), onto the same pages of this one.
+  function mergeComments(otherId, targets) {
+    const { doc } = entry(otherId);
+    const items = [];
+    for (let p = 0, n = Math.min(doc.countPages(), targets.length); p < n; p++) {
+      const arr = doc.findPage(p).get("Annots");
+      if (!arr.isArray()) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const o = arr.get(i);
+        if (COMMENT_SUBTYPES.has(nameOf(o.get("Subtype")))) items.push({ o, target: targets[p] });
+      }
+    }
+    const res = items.length ? graftComments(items) : { added: [], skipped: 0 };
+    res.comments = items.length;
+    return res;
+  }
+
+  /* ---------- form data in and out ---------- */
+
+  // Every field with its value, once per name (a group of radio buttons is one field).
+  function fieldRecords(doc) {
+    const seen = new Map();
+    for (let p = 0, n = doc.countPages(); p < n; p++) {
+      doc.loadPage(p).getWidgets().forEach((w, i) => {
+        const type = w.getFieldType();
+        if (type === "button" || type === "signature") return;
+        const name = w.getName();
+        if (!name) return;
+        const info = widgetInfo(w, i);
+        let rec = seen.get(name);
+        if (!rec) { rec = { name, kind: type, value: "" }; seen.set(name, rec); }
+        if (type === "checkbox" || type === "radiobutton") {
+          rec.value = info.value && info.value !== "" ? info.value : "Off";
+          (rec.states ??= []).push(info.onState);
+        } else rec.value = info.value || "";
+        if (info.options) rec.options = info.options;
+      });
+    }
+    return [...seen.values()];
+  }
+
+  function fieldValues(id) {
+    return { fields: fieldRecords(entry(id).doc), ids: fileIds(entry(id).doc) };
+  }
+
+  // Fills in the fields named in `values` ({ name: "text" | "Yes" | "Off" | [..] }). Returns what they held
+  // before (setWidgets' format, for undo) and the names it found.
+  function fillFields(id, values) {
+    const { doc } = entry(id);
+    const before = [], found = new Set();
+    const has = (k) => Object.prototype.hasOwnProperty.call(values, k);
+    for (let index = 0; index < doc.countPages(); index++) {
+      const page = doc.loadPage(index);
+      let changed = false;
+      page.getWidgets().forEach((w, i) => {
+        const name = w.getName();
+        if (!has(name)) return;
+        const type = w.getFieldType();
+        if (type === "signature" || type === "button") return;
+        found.add(name);
+        let v = values[name];
+        if (Array.isArray(v)) v = v[0] ?? "";
+        v = String(v ?? "");
+        const info = widgetInfo(w, i);
+        if (type === "text" || type === "combobox" || type === "listbox") {
+          if (info.value === v) return;
+          before.push({ index, i, value: info.value });
+          if (type === "text") w.setTextValue(v); else w.setChoiceValue(v);
+        } else if (type === "checkbox" || type === "radiobutton") {
+          const on = v !== "" && v !== "Off" && (v === info.onState || (type === "checkbox" && /^(yes|on|true|1|x|ja|oui|si|sí|evet|da|tak|sim|vrai|wahr)$/i.test(v)));
+          if (info.checked === on) return;
+          before.push({ index, i, value: info.checked });
+          w.toggle();
+        } else return;
+        w.update();
+        changed = true;
+      });
+      if (changed) page.update();
+    }
+    return { before, found: [...found] };
+  }
+
+  /* ---------- finding the fields of a flat or scanned form (formscan.js) ---------- */
+
+  function detectFields(id, index) {
+    const { doc } = entry(id);
+    const page = doc.loadPage(index);
+    const b = page.getBounds();
+    const W = b[2] - b[0], H = b[3] - b[1];
+    const lines = [];
+    let cur = null;
+    page.toStructuredText("preserve-whitespace").walk({
+      beginLine() { cur = { chars: [] }; },
+      onChar(c, origin, f, size, q) {
+        if (cur) cur.chars.push({ c, size, x0: Math.min(q[0], q[4]) - b[0], x1: Math.max(q[2], q[6]) - b[0], y0: Math.min(q[1], q[3]) - b[1], y1: Math.max(q[5], q[7]) - b[1] });
+      },
+      endLine() {
+        if (cur && cur.chars.length) {
+          const cs = cur.chars;
+          lines.push({ chars: cs, x0: Math.min(...cs.map((c) => c.x0)), x1: Math.max(...cs.map((c) => c.x1)), y0: Math.min(...cs.map((c) => c.y0)), y1: Math.max(...cs.map((c) => c.y1)) });
+        }
+        cur = null;
+      },
+    });
+    const segs = [], boxes = [];
+    let imageArea = 0;
+    const tr = (m, x, y) => [m[0] * x + m[2] * y + m[4] - b[0], m[1] * x + m[3] * y + m[5] - b[1]];
+    const shapes = (path, ctm) => {
+      const subs = [];
+      let sub = null;
+      path.walk({
+        moveTo(x, y) { sub = { pts: [tr(ctm, x, y)], curved: false, closed: false }; subs.push(sub); },
+        lineTo(x, y) { sub?.pts.push(tr(ctm, x, y)); },
+        curveTo(x1, y1, x2, y2, x3, y3) { if (sub) { sub.curved = true; sub.pts.push(tr(ctm, x3, y3)); } },
+        closePath() { if (sub) { sub.closed = true; sub.pts.push(sub.pts[0]); } },
+      });
+      return subs;
+    };
+    const asRect = (pts) => {
+      if (pts.length < 4 || pts.length > 6) return null;
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const axis = pts.every((p) => (Math.abs(p[0] - x0) < 0.6 || Math.abs(p[0] - x1) < 0.6) && (Math.abs(p[1] - y0) < 0.6 || Math.abs(p[1] - y1) < 0.6));
+      return axis ? [x0, y0, x1, y1] : null;
+    };
+    const edges = (pts) => {
+      for (let k = 1; k < pts.length; k++) {
+        const [ax, ay] = pts[k - 1], [bx, by] = pts[k];
+        if (Math.abs(ay - by) < 0.8 && Math.abs(ax - bx) >= 3) segs.push({ dir: "h", x0: Math.min(ax, bx), x1: Math.max(ax, bx), y: (ay + by) / 2 });
+        else if (Math.abs(ax - bx) < 0.8 && Math.abs(ay - by) >= 3) segs.push({ dir: "v", y0: Math.min(ay, by), y1: Math.max(ay, by), x: (ax + bx) / 2 });
+      }
+    };
+    const dev = new mupdf.Device({
+      strokePath(path, stroke, ctm) {
+        for (const s of shapes(path, ctm)) if (!s.curved) edges(s.pts);
+      },
+      fillPath(path, evenOdd, ctm, cs, color) {
+        for (const s of shapes(path, ctm)) {
+          if (s.curved) continue;
+          const r = asRect(s.closed ? s.pts.slice(0, -1) : s.pts);
+          if (!r) continue;
+          const w = r[2] - r[0], h = r[3] - r[1];
+          if (h <= 2.5 && w >= 3) segs.push({ dir: "h", x0: r[0], x1: r[2], y: (r[1] + r[3]) / 2 });
+          else if (w <= 2.5 && h >= 3) segs.push({ dir: "v", y0: r[1], y1: r[3], x: (r[0] + r[2]) / 2 });
+          else {
+            const c = color.length === 1 ? [color[0], color[0], color[0]] : color.length === 4 ? toRgb(color) : color;
+            const light = c.every((v) => v >= 0.72) && !c.every((v) => v > 0.985);
+            boxes.push({ x0: r[0], y0: r[1], x1: r[2], y1: r[3], light });
+          }
+        }
+      },
+      fillImage(img, ctm) {
+        const p = [tr(ctm, 0, 0), tr(ctm, 1, 0), tr(ctm, 0, 1), tr(ctm, 1, 1)];
+        const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+        imageArea += (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
+      },
+    });
+    try { page.runPageContents(dev, mupdf.Matrix.identity); } finally { dev.close(); }
+    // A scan: the lines are pixels of the picture
+    let scan = false, checks = [], ink = null;
+    if (imageArea > 0.6 * W * H && segs.length < 6) {
+      scan = true;
+      const scale = 2;
+      const pix = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceGray, false, false);
+      const pw = pix.getWidth(), ph = pix.getHeight(), stride = pix.getStride(), px = pix.getPixels();
+      let gray = px;
+      if (stride !== pw) { gray = new Uint8Array(pw * ph); for (let y = 0; y < ph; y++) gray.set(px.subarray(y * stride, y * stride + pw), y * pw); }
+      const raster = rasterShapes(gray, pw, ph, scale);
+      pix.destroy?.();
+      segs.push(...raster.segs);
+      checks = raster.checks;
+      if (!lines.length) ink = raster.ink;
+    }
+    const widgets = page.getWidgets().map((w) => { const r = w.getBounds(); return [r[0] - b[0], r[1] - b[1], r[2] - b[0], r[3] - b[1]]; });
+    return { fields: findFields({ W, H, lines, segs, boxes, widgets, checks, ink }), scan, text: lines.length > 0 };
   }
 
   /* ---------- new form fields ---------- */
@@ -1413,6 +1973,12 @@ export function createEngine(mupdf, host) {
 
   // Applies everything the user added to one page of `doc`.
   async function applyObjects(doc, index, objs, ctx = {}) {
+    // statuses set here on comments the file already had: found before anything is deleted (that moves places)
+    const states = objs.filter((o) => o.type === "annotstate");
+    if (states.length) {
+      const list0 = doc.loadPage(index).getAnnotations();
+      for (const s of states) s.target = list0[s.i]?.getObject() || null;
+    }
     const gone = objs.filter((o) => o.type === "delannot").map((o) => o.i);
     if (gone.length) deleteAnnots(doc.loadPage(index), gone);
     const page = doc.loadPage(index);
@@ -1429,10 +1995,20 @@ export function createEngine(mupdf, host) {
     cb.finish();
     const p3 = doc.loadPage(index);
     for (const o of objs) {
-      if (o.type === "highlight") highlight(doc, p3, o);
-      if (o.type === "note") note(p3, o);
-      if (o.type === "caret") caret(p3, o);
-      if (o.type === "freetext") freetext(p3, o);
+      let made = null;
+      if (o.type === "highlight") made = highlight(doc, p3, o);
+      if (o.type === "note") made = note(p3, o);
+      if (o.type === "caret") made = caret(p3, o);
+      if (o.type === "freetext") made = freetext(p3, o);
+      if (made && o.status) addStatus(p3, made, o.status);
+    }
+    if (states.length) {
+      const live = p3.getAnnotations();
+      for (const s of states) {
+        if (!s.target) continue;
+        const parent = live.find((a) => a.getObject().asIndirect() === s.target.asIndirect());
+        if (parent) addStatus(p3, parent, s);
+      }
     }
     p3.update();
     const fields = objs.filter((o) => o.type === "field");
@@ -2275,6 +2851,14 @@ export function createEngine(mupdf, host) {
     if (spec.watermark?.text) await stampWatermark(out, spec.watermark);
     if (spec.pageNumbers) await stampPageNumbers(out, spec.pageNumbers);
     if (spec.pageLabels) setPageLabels(out, spec.pageLabels);
+    // Export comments / form data: read from the document as it would be saved, then nothing is saved
+    if (spec.collect) {
+      const ids = spec.pages[0] ? fileIds(entry(spec.pages[0].src).doc) : null;
+      const res = spec.collect === "fields" ? { fields: fieldRecords(out), ids } : { comments: annotRecords(out), ids };
+      out.destroy?.();
+      mupdf.emptyStore?.();
+      return res;
+    }
     if (spec.clean) await cleanDoc(out, spec.clean);
     if (spec.flatten?.forms || spec.flatten?.annots) out.bake(Boolean(spec.flatten.annots), Boolean(spec.flatten.forms));
     if (spec.metadata && !spec.clean?.metadata) {
@@ -2399,6 +2983,7 @@ export function createEngine(mupdf, host) {
     open, unlock, openImage, blank, close, info: docInfo,
     render, renderPng, lines, words, slidesData, prepareSignature, signatures, signatureData, rangeDigest, selection, search, text, outline, links, props,
     annots, markedText, caretAt, commentSummary, pageLabels,
+    addAnnots, removeAnnots, importFdf, mergeComments, fieldValues, fillFields, detectFields,
     inspect, findPersonal,
     widgets, setWidget, rotate, duplicatePage, cropPage, setCropBox, resetForm, setWidgets,
     registerImage, measure, addTextLayer,

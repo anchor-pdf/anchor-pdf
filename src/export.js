@@ -12,6 +12,9 @@ const AUTHOR_KEY = "anchor-pdf:comment-author";
 export const commentAuthor = () => { try { return localStorage.getItem(AUTHOR_KEY) || ""; } catch { return ""; } };
 export const setCommentAuthor = (v) => { try { v ? localStorage.setItem(AUTHOR_KEY, v) : localStorage.removeItem(AUTHOR_KEY); } catch { /* private mode */ } };
 
+// A comment's own name (/NM) and its review status, the same way for every kind of comment.
+const review = (o) => ({ nm: o.id, status: o.status ? { state: o.status.state, author: o.status.author, text: o.status.text, created: o.status.created, id: o.status.id } : null });
+
 // Converts the on-screen objects of one page into engine objects (PDF page space, points).
 async function pageObjects(list) {
   const out = [];
@@ -61,19 +64,19 @@ async function pageObjects(list) {
         out.push(o.quads ? { type: "redact", mode: "all", quads: o.quads } : { type: "redact", mode: "all", x: o.x, y: o.y, w: o.w, h: o.h });
         break;
       case "highlight":
-        out.push({ type: "highlight", quads: o.quads, color: hexToRgb(o.color), style: ["underline", "strike", "squiggly", "replace"].includes(o.style) ? o.style : "highlight", text: o.text || "", author, created: o.created, modified: o.modified });
+        out.push({ type: "highlight", quads: o.quads, color: hexToRgb(o.color), style: ["underline", "strike", "squiggly", "replace"].includes(o.style) ? o.style : "highlight", text: o.text || "", author, created: o.created, modified: o.modified, ...review(o) });
         break;
       case "note":
-        out.push({ type: "note", x: o.x, y: o.y, text: o.text || "", author, created: o.created, modified: o.modified });
+        out.push({ type: "note", x: o.x, y: o.y, text: o.text || "", author, created: o.created, modified: o.modified, ...review(o) });
         break;
       case "caret":
-        out.push({ type: "caret", x: o.x, top: o.top, bottom: o.bottom, text: o.text || "", color: hexToRgb(o.color || "#1d4ed8"), author, created: o.created, modified: o.modified });
+        out.push({ type: "caret", x: o.x, top: o.top, bottom: o.bottom, text: o.text || "", color: hexToRgb(o.color || "#1d4ed8"), author, created: o.created, modified: o.modified, ...review(o) });
         break;
       case "textbox":
         if (!o.text && !o.callout) break;
         out.push({
           type: "freetext", x: o.x, y: o.y, w: o.w, h: o.h, text: o.text || "", size: o.size || 12, color: hexToRgb(o.color || "#111111"),
-          fill: o.fill ? hexToRgb(o.fill) : null, border: o.border ?? 1, callout: o.callout ? calloutLine(o, o.callout) : null, author, created: o.created, modified: o.modified,
+          fill: o.fill ? hexToRgb(o.fill) : null, border: o.border ?? 1, callout: o.callout ? calloutLine(o, o.callout) : null, author, created: o.created, modified: o.modified, ...review(o),
         });
         break;
       case "cloud":
@@ -85,6 +88,9 @@ async function pageObjects(list) {
         break;
       case "delannot":
         out.push({ type: "delannot", i: o.i });
+        break;
+      case "annotstate": // a review status set here on a comment the file already had
+        out.push({ type: "annotstate", i: o.i, state: o.state, author: o.author, text: o.text, created: o.created, id: o.id });
         break;
       default:
         break;
