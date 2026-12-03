@@ -16,6 +16,7 @@ export const state = {
     draw: { color: "#1d4ed8", width: 2 },
     shape: { kind: "rect", color: "#d32f2f", width: 2, fill: "" },
     highlight: { color: "#ffd400" },
+    fill: { kind: "check", size: 14, color: "#111111", dateFmt: "short" },
   },
   selection: null, // { key, id }
   zoom: 1,

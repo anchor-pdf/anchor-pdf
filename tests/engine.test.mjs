@@ -97,6 +97,15 @@ const b1 = await engine.build({
 });
 save("edited.pdf", b1.bytes);
 check(b1.bytes.length > 1000, `build edited.pdf ${(b1.bytes.length / 1024).toFixed(0)} KB in ${Date.now() - t0} ms`);
+// comments and highlights carry a creation and a change date (Foxit showed 1698 for undated ones)
+{
+  const d = new mupdf.PDFDocument(b1.bytes);
+  const dated = d.loadPage(0).getAnnotations().filter((a) => ["Highlight", "Text"].includes(a.getType()));
+  const year = (dt) => dt.getUTCFullYear();
+  check(dated.length >= 2 && dated.every((a) => year(a.getCreationDate()) >= 2024 && year(a.getModificationDate()) >= 2024),
+    `comments carry dates: ${dated.map((a) => a.getType() + " " + a.getModificationDate().toISOString().slice(0, 10)).join(", ")}`);
+  d.destroy?.();
+}
 
 // verify the result with MuPDF itself
 const e1 = engine.open(b1.bytes, "edited.pdf");

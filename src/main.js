@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Anchor PDF: the app shell. Opens files, switches tools and views, and wires everything up.
 import { t, tn, tp, ts, translatePage, LANGS, chosenLang, setLang } from "./i18n.js";
-import { state, on, emit, history, newKey, setPages, pageByKey, search, setObjects } from "./state.js";
+import { state, on, emit, history, newKey, setPages, pageByKey, search, setObjects, editObjects } from "./state.js";
 import { call, startWorker } from "./rpc.js";
-import { $, $$, h, icon, toast, readFile, kindOf, jpegOrientation, normalizeImage, clamp, clone, mod, baseName, debounce, openDialog, popupMenu, panelId, closePanel, saveFile, isMac } from "./util.js";
+import { $, $$, h, icon, toast, readFile, kindOf, jpegOrientation, normalizeImage, clamp, clone, uid, mod, baseName, debounce, openDialog, popupMenu, panelId, closePanel, saveFile, isMac } from "./util.js";
 import { initViewer, setZoom, fitZoom, setSpread, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages } from "./viewer.js";
 import { openCommands, commandsOpen } from "./commands.js";
 import { initOrganizer, render as renderOrganizer, thumbs, compactRanges } from "./organize.js";
@@ -15,7 +15,9 @@ import {
 } from "./dialogs.js";
 import { ocrDialog } from "./ocr.js";
 import { recentEnabled, recentSupported, setRecentEnabled, listRecent, addRecent, removeRecent, clearRecent, reopen, whenText } from "./recent.js";
-import { initSidebar } from "./sidebar.js";
+import { initSidebar, insertBlankAt } from "./sidebar.js";
+import { duplicatePages, reversePages, interleaveDialog, cropDialog } from "./pagetools.js";
+import { fillControls, fillObjects, stampDialog, copyToAllPages, clearForm, hasForm } from "./fill.js";
 import { printDocument } from "./print.js";
 import { initCompare, compareDialog, closeCompare, isComparing } from "./compare.js";
 import { esignDialog } from "./esign.js";
@@ -40,6 +42,8 @@ let desktopInstallState = "unavailable";
 // The tools, grouped under plain verbs, each one click away and labelled.
 const TOOLS = [
   { id: "select", label: t("Select"), short: ts("Select"), icon: "select", hint: t("Click an item to select it. Drag across text to copy, highlight or redact it. Click a form field to fill it in.") },
+  // side: false: in the ribbon and the search box (Ctrl+K), not in the tool bar on the left, which has to fit a 1366 x 768 screen
+  { id: "hand", label: t("Hand"), short: ts("Hand"), icon: "hand", side: false, hint: t("Drag to move the page around. Links and form fields still work.") },
   { group: t("Create") },
   // a new document of your own: works with or without a PDF open
   { id: "write", label: t("Write a document"), short: t("Write"), icon: "write", always: true, hint: t("A letter or report, saved as an accessible PDF"), action: () => startWriter() },
@@ -55,6 +59,8 @@ const TOOLS = [
   { id: "shapes", label: t("Shapes"), short: ts("Shapes"), icon: "shapes", hint: t("Drag on the page to draw. Hold Shift for straight angles.") },
   { group: t("Sign") },
   { id: "sign", label: t("Sign"), short: ts("Sign"), icon: "sign", action: () => togglePanel("sign", signatureDialog), on: () => panelId() === "sign" },
+  { id: "fill", label: t("Fill in"), short: ts("Fill in"), icon: "fillin", hint: t("Click on the page to place a check mark, cross, dot, line, box, today's date, your name or initials.") },
+  { id: "stamp", label: t("Stamp"), short: ts("Stamp"), icon: "stamp", side: false, hint: t("Approved, Paid, Received… or your own stamp"), action: () => togglePanel("stamp", stampDialog), on: () => panelId() === "stamp" },
   { id: "esign", label: "eID", hint: t("Sign with your eID card: a legally valid digital signature (Web eID)"), icon: "idcard", action: () => togglePanel("esign", () => esignDialog({ openSigned: (file, handle) => openFiles([file], { handle, newTab: true }) })), on: () => panelId() === "esign" },
   { group: t("Protect") },
   { id: "redact", label: t("Redact"), short: ts("Redact"), icon: "redact", hint: t("Drag over anything private, or select text with the Select tool. It is removed from the file for good when you download.") },
@@ -133,17 +139,18 @@ window.addEventListener("storage", (e) => {
 // Accent colour: the colour of buttons, headings and the app's title bar. Each one is checked for contrast
 // (at least 4.5 to 1 for text, light and dark) in app.css.
 const ACCENT_KEY = "anchor-pdf:accent";
-// The nine hues of the GNOME desktop; each entry: id, name, colour in light mode, colour in dark mode.
-const ACCENTS = [["green", t("Green"), "#1d6b47", "#5cc28f"], ["teal", t("Teal"), "#066e7e", "#41bcd2"], ["blue", t("Blue"), "#1d4ed8", "#7aa7ff"], ["purple", t("Purple"), "#6d28d9", "#b49cff"], ["rose", t("Rose"), "#bb1f74", "#f78bb9"], ["red", t("Red"), "#c8072d", "#ff8d8b"], ["orange", t("Orange"), "#b53b09", "#ffa266"], ["yellow", t("Yellow"), "#7e5f03", "#fac332"], ["graphite", t("Graphite"), "#374151", "#c3cad5"]];
-function accentChoice() { try { const v = localStorage.getItem(ACCENT_KEY); return ACCENTS.some((a) => a[0] === v) ? v : "green"; } catch { return "green"; } }
+// The nine hues of the GNOME desktop, red first (the standard); each entry: id, name, colour in light mode, colour in dark mode.
+const ACCENTS = [["red", t("Red"), "#c8072d", "#ff8d8b"], ["green", t("Green"), "#1d6b47", "#5cc28f"], ["teal", t("Teal"), "#066e7e", "#41bcd2"], ["blue", t("Blue"), "#1d4ed8", "#7aa7ff"], ["purple", t("Purple"), "#6d28d9", "#b49cff"], ["rose", t("Rose"), "#bb1f74", "#f78bb9"], ["orange", t("Orange"), "#b53b09", "#ffa266"], ["yellow", t("Yellow"), "#7e5f03", "#fac332"], ["graphite", t("Graphite"), "#374151", "#c3cad5"]];
+// red is the standard colour (1.18; green before): only a colour chosen in Appearance is stored
+function accentChoice() { try { const v = localStorage.getItem(ACCENT_KEY); return ACCENTS.some((a) => a[0] === v) ? v : "red"; } catch { return "red"; } }
 function applyAccent() {
   const a = accentChoice();
-  if (a === "green") delete document.documentElement.dataset.accent; else document.documentElement.dataset.accent = a;
+  if (a === "red") delete document.documentElement.dataset.accent; else document.documentElement.dataset.accent = a;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = ACCENTS.find((x) => x[0] === a)[2];
 }
 function setAccent(a) {
-  try { a === "green" ? localStorage.removeItem(ACCENT_KEY) : localStorage.setItem(ACCENT_KEY, a); } catch {}
+  try { a === "red" ? localStorage.removeItem(ACCENT_KEY) : localStorage.setItem(ACCENT_KEY, a); } catch {}
   applyAccent();
 }
 
@@ -244,7 +251,12 @@ function appearancePanel() {
       h("select", { "aria-label": t("Language"), onchange: (e) => setLang(e.target.value) },
         h("option", { value: "auto", selected: chosenLang() === "auto" || null }, t("Automatic (language of your device)")),
         LANGS.map(([code, name]) => h("option", { value: code, selected: chosenLang() === code || null }, name)))] : null,
-    h("h3", {}, t("Tool bar")),
+    h("h3", {}, t("Where the tools are")),
+    h("div", { class: "options", role: "radiogroup", "aria-label": t("Where the tools are") },
+      radio("ap-layout", "ribbon", t("In a ribbon on top, like Word and Excel"), layout === "ribbon", () => setLayout("ribbon")),
+      radio("ap-layout", "side", t("In a tool bar on the left"), layout === "side", () => setLayout("side"))),
+    h("p", { class: "muted" }, t("Narrow windows and phones always get the tool bar.")),
+    h("h3", {}, t("Tool bar on the left")),
     h("div", { class: "options", role: "radiogroup" },
       radio("ap-rail", "narrow", t("Narrow: names under the icons"), !railWide, () => setRailWide(false)),
       radio("ap-rail", "wide", t("Wide: names next to the icons"), railWide, () => setRailWide(true))));
@@ -254,10 +266,21 @@ function appearancePanel() {
 // The command bar: every tool and action by name, plus words people use in other apps.
 function commandList() {
   const doc = () => state.pages.length > 0;
-  const tool = (id, label, keys, ic = id) => ({ label, keys, icon: ic, run: () => document.querySelector(`#rail button[data-tool="${id}"]`)?.click() });
+  const tool = (id, label, keys, ic = id) => ({ label, keys, icon: ic, run: () => { const x = toolById(id); if (x) activateTool(x); } });
   const open = (url) => window.open(url, "_blank", "noopener");
   return [
     tool("select", t("Select, copy text, fill in a form"), ["copy", "form", "fill in", "click"]),
+    tool("hand", t("Hand: drag to move the page"), ["pan", "move page", "grab", "scroll", "hand tool"]),
+    tool("fill", t("Fill in: check mark, cross, date, name, initials"), ["check mark", "checkmark", "tick", "cross", "date", "today", "name", "initials", "fill and sign", "symbol", "x"], "fillin"),
+    tool("stamp", t("Stamp: Approved, Paid, Received…"), ["stamp", "approved", "paid", "received", "draft", "company stamp", "seal", "rubber stamp"]),
+    { label: t("Put the selected item on every page"), keys: ["every page", "all pages", "initials on every page", "apply to all pages", "repeat"], icon: "allpages", when: () => Boolean(state.selection), run: () => copyToAllPages(state.selection.key, state.selection.id) },
+    { label: t("Clear the form"), keys: ["reset form", "clear fields", "empty form", "reset"], icon: "clearform", when: () => state.pages.length > 0 && hasForm(), run: clearForm },
+    { label: t("Duplicate this page"), keys: ["copy page", "duplicate", "clone page", "page twice"], icon: "copy", when: () => state.pages.length > 0, run: () => duplicatePages([curKey()]) },
+    { label: t("Reverse page order"), keys: ["reverse", "backwards", "last page first", "flip order"], icon: "reverse", when: () => state.pages.length > 1, run: () => reversePages([]) },
+    { label: t("Interleave fronts and backs"), keys: ["interleave", "duplex", "two-sided scan", "double-sided", "odd even", "collate"], icon: "interleave", when: () => state.pages.length > 2, run: interleaveDialog },
+    { label: t("Crop pages"), keys: ["crop", "trim", "cut margins", "margins", "cut edges"], icon: "crop", when: () => state.pages.length > 0, run: () => togglePanel("crop", () => cropDialog()) },
+    { label: layout === "ribbon" ? t("Tools in a bar on the left") : t("Tools in a ribbon on top, like Word"), keys: ["ribbon", "menus on top", "toolbar", "layout", "word", "office", "tabs"], icon: "ribbon", run: () => setLayout(layout === "ribbon" ? "side" : "ribbon") },
+    { label: ribbonCollapsed ? t("Keep the ribbon open") : t("Collapse the ribbon"), keys: ["collapse", "hide ribbon", "more room", "minimize ribbon"], icon: ribbonCollapsed ? "chevdown" : "chevup", hint: "Ctrl+F1", when: () => useRibbon(), run: () => setRibbonCollapsed(!ribbonCollapsed) },
     tool("text", t("Add text"), ["type", "write", "text box", "typewriter", "insert text"]),
     tool("edittext", t("Edit text"), ["change text", "correct", "replace", "modify", "edit pdf"]),
     tool("image", t("Add a picture"), ["image", "photo", "logo", "insert picture", "stamp"]),
@@ -311,6 +334,7 @@ function commandList() {
     { label: railWide ? t("Narrow tool bar") : t("Wide tool bar"), keys: ["toolbar", "sidebar", "rail", "labels", "names"], icon: "chevron", run: () => setRailWide(!railWide) },
     { label: t("Use Anchor PDF as your PDF viewer"), keys: ["default", "viewer", "open with", "install", "default app"], icon: "open", run: () => viewerHelpPanel({ desktopInstall: desktopInstallState === "available" ? desktopInstall : null, makeDefault: canMakeDefault ? makeDefaultPdfApp : null }) },
     { label: t("Make Anchor PDF my PDF app"), keys: ["default", "standard", "default app", "pdf viewer", "open with", "double-click", "always"], icon: "open", when: () => canMakeDefault, run: makeDefaultPdfApp },
+    { label: askAtStart() ? t("Stop asking at start-up about opening PDFs") : t("Ask at start-up about opening PDFs"), keys: ["default", "start-up", "startup", "ask", "question", "default app"], icon: "open", when: () => canMakeDefault && standalone(), run: () => { const on = !askAtStart(); setAskAtStart(on); toast(on ? t("Anchor PDF asks again the next time it starts.") : t("Anchor PDF won't ask at start-up any more.")); } },
     { label: t("Report a problem"), keys: ["bug", "error", "problem", "issue", "broken", "help", "contact", "feedback"], icon: "bug", run: () => open(feedbackUrl("bug")) },
     { label: t("Ask a question or suggest an idea"), keys: ["question", "idea", "feature", "suggest", "contact", "help", "feedback", "wish"], icon: "help", run: () => open(feedbackUrl("question")) },
     { label: t("About, privacy and licence"), keys: ["about", "version", "licence", "license", "privacy", "source code"], icon: "info", run: aboutDialog },
@@ -337,7 +361,10 @@ function openCommandBar() {
 }
 
 function renderRail() {
+  applyLayout();
+  if (useRibbon()) return renderRibbon();
   const rail = $("#rail");
+  const keep = focusKey(document.activeElement);
   const empty = !state.pages.length;
   const wide = railIsWide();
   // on <html>, where theme.js already set it before the first paint
@@ -346,21 +373,253 @@ function renderRail() {
     title: wide ? t("Narrow tool bar: names under the icons") : t("Wide tool bar: names next to the icons"),
     "aria-label": wide ? t("Make the tool bar narrow") : t("Make the tool bar wide"),
     onclick: () => setRailWide(!wide) }, icon(wide ? "prev" : "chevron", 18), wide ? t("Narrow") : t("Wide"));
-  rail.replaceChildren(...TOOLS.map((tool) => {
+  rail.replaceChildren(...TOOLS.filter((x) => x.side !== false).map((tool) => {
     if (tool.group) return h("div", { class: "grp", role: "presentation" }, tool.group);
     const pressed = !empty && (tool.on ? tool.on() : !tool.action && state.tool === tool.id && state.view === "edit");
-    return h("button", { type: "button", "aria-pressed": String(pressed), title: empty && !tool.always ? t("{label}: open a PDF first", { label: tool.label }) : tool.hint || tool.label, "data-tool": tool.id, onclick: () => {
-      if (tool.always) return tool.action();
-      if (!state.pages.length) return chooseFiles({ images: false, intent: intentFor(tool) });
-      if (tool.action) {
-        if (tool.id !== "pages" && state.view === "organize" && ["sign", "image"].includes(tool.id)) setView("edit");
-        return tool.action();
-      }
-      setView("edit");
-      setTool(tool.id);
-    } }, icon(tool.icon, 20), h("span", { class: "lbl" }, wide ? WIDE_LABELS[tool.id] || tool.label : tool.short || tool.label));
+    return h("button", { type: "button", "aria-pressed": String(pressed), title: empty && !tool.always ? t("{label}: open a PDF first", { label: tool.label }) : tool.hint || tool.label, "data-tool": tool.id, onclick: () => activateTool(tool) },
+      icon(tool.icon, 20), h("span", { class: "lbl" }, wide ? WIDE_LABELS[tool.id] || tool.label : tool.short || tool.label));
   }), toggle);
+  if (keep) rail.querySelector(keep)?.focus();
 }
+
+function activateTool(tool) {
+  if (tool.always) return tool.action();
+  if (!state.pages.length) return chooseFiles({ images: false, intent: intentFor(tool) });
+  if (tool.action) {
+    if (tool.id !== "pages" && state.view === "organize" && ["sign", "image", "stamp"].includes(tool.id)) setView("edit");
+    return tool.action();
+  }
+  setView("edit");
+  setTool(tool.id);
+}
+const toolById = (id) => TOOLS.find((x) => x.id === id);
+
+/* ---------- the ribbon: the tools in tabs on top, like Word and Excel ----------
+   The same tools as the side bar (one list, TOOLS), plus actions that have no tool of their own (zoom, page
+   tools). Collapsible to the tab names only (Ctrl+F1, or double-click a tab); then a click on a tab shows its
+   buttons until one is used. Windows narrower than RIBBON_MIN (phones) keep the bar at the bottom. */
+const LAYOUT_KEY = "anchor-pdf:layout";
+const COLLAPSED_KEY = "anchor-pdf:ribbon-collapsed";
+const RIBBON_MIN = 761;
+let layout = (() => { try { return localStorage.getItem(LAYOUT_KEY) === "side" ? "side" : "ribbon"; } catch { return "ribbon"; } })();
+let ribbonCollapsed = (() => { try { return localStorage.getItem(COLLAPSED_KEY) === "1"; } catch { return false; } })();
+let ribbonTab = "home";
+let ribbonPeek = false;
+const useRibbon = () => layout === "ribbon" && window.innerWidth >= RIBBON_MIN;
+let ribbonRoom = useRibbon();
+window.addEventListener("resize", () => { if (useRibbon() !== ribbonRoom) { ribbonRoom = useRibbon(); renderRail(); } });
+
+function setLayout(l) {
+  layout = l === "side" ? "side" : "ribbon";
+  try { layout === "ribbon" ? localStorage.removeItem(LAYOUT_KEY) : localStorage.setItem(LAYOUT_KEY, "side"); } catch { /* private mode */ }
+  ribbonPeek = false;
+  renderRail();
+  requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+}
+function setRibbonCollapsed(on) {
+  ribbonCollapsed = on;
+  ribbonPeek = false;
+  try { on ? localStorage.setItem(COLLAPSED_KEY, "1") : localStorage.removeItem(COLLAPSED_KEY); } catch { /* private mode */ }
+  renderRail();
+  requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+}
+function applyLayout() {
+  const root = document.documentElement;
+  const rb = useRibbon();
+  if (rb) { root.dataset.layout = "ribbon"; delete root.dataset.railWide; } else delete root.dataset.layout;
+  if (rb && ribbonCollapsed) root.dataset.ribbonCollapsed = "1"; else delete root.dataset.ribbonCollapsed;
+  $("#rail").classList.toggle("ribbon", rb);
+  $("#rail").setAttribute("aria-label", rb ? t("Tools: ribbon") : t("Tools"));
+}
+
+const curKey = () => state.pages[clamp(state.currentPage || 0, 0, Math.max(0, state.pages.length - 1))]?.key;
+// Ribbon buttons that are not tools: { label, icon, run, on (pressed), enabled, always (works without a PDF) }
+const RB_EXTRA = {
+  fitwidth: { label: () => t("Fit width"), icon: "fit", run: () => setFit("width"), on: () => state.fit === "width" || state.fit === true },
+  fitpage: { label: () => t("Whole page"), icon: "onepage", run: () => setFit("page"), on: () => state.fit === "page" },
+  zoomin: { label: () => t("Zoom in"), icon: "zoomin", run: () => setZoom(state.zoom * 1.2) },
+  zoomout: { label: () => t("Zoom out"), icon: "zoomout", run: () => setZoom(state.zoom / 1.2) },
+  twopages: { label: () => t("Two pages"), icon: "twopages", run: () => setSpread(!state.spread), on: () => Boolean(state.spread) },
+  fullscreen: { label: () => t("Full screen"), icon: "fullscreen", run: () => setReading(true) },
+  night: { label: () => t("Dark pages"), icon: "nightpage", run: () => setNight(!nightPages()), on: () => nightPages(), always: true },
+  find: { label: () => t("Find"), icon: "search", run: () => { setView("edit"); openFind(); } },
+  props: { label: () => t("Properties"), icon: "props", run: () => togglePanel("props", propertiesPanel), on: () => panelId() === "props" },
+  rotl: { label: () => t("Rotate left"), icon: "rotl", run: () => rotatePages([curKey()], -90) },
+  rotr: { label: () => t("Rotate right"), icon: "rotr", run: () => rotatePages([curKey()], 90) },
+  blankpage: { label: () => t("Blank page"), icon: "blank", run: () => insertBlankAt((state.currentPage || 0) + 1) },
+  addfiles: { label: () => t("Add files"), icon: "plus", run: () => chooseFiles({ insertAt: state.pages.length }) },
+  duplicate: { label: () => t("Duplicate"), icon: "copy", run: () => duplicatePages([curKey()]) },
+  reverse: { label: () => t("Reverse"), icon: "reverse", run: () => reversePages([]) },
+  interleave: { label: () => t("Interleave"), icon: "interleave", run: () => interleaveDialog() },
+  crop: { label: () => t("Crop"), icon: "crop", run: () => togglePanel("crop", () => cropDialog()), on: () => panelId() === "crop" },
+  extractpage: { label: () => t("Extract page"), icon: "extract", run: () => emit("download-pages", { pages: [state.pages[state.currentPage || 0]], name: `${baseName(state.fileName)} (page ${(state.currentPage || 0) + 1}).pdf` }) },
+  split: { label: () => t("Split"), icon: "split", run: () => { setView("organize"); splitDialog(); } },
+  clearform: { label: () => t("Clear form"), icon: "clearform", run: () => clearForm(), enabled: () => hasForm() },
+  imagestopdf: { label: () => t("Images to PDF"), icon: "image", run: () => chooseFiles({ images: true, newTab: state.pages.length > 0 }), always: true },
+  einvoice: { label: () => t("E-invoice to PDF"), icon: "invoice", run: () => chooseFiles({ einvoice: true, newTab: state.pages.length > 0 }), always: true },
+  safe: { label: () => t("Check before you send"), icon: "shield", run: () => togglePanel("safe", () => safeDialog(safeHooks())), on: () => panelId() === "safe" },
+  signatures: { label: () => t("Signatures"), icon: "certificate", run: () => togglePanel("signatures", signaturesPanel), enabled: () => signedNow(), on: () => panelId() === "signatures" },
+};
+
+// [id, tab name, [[group name, [tool or action ids]]]]; a "." in front: a small button, three to a column
+const RIBBON = () => [
+  ["home", t("Home"), [
+    [t("Tools"), ["select", "hand"]],
+    [t("Zoom"), ["fitwidth", "fitpage", ".zoomin", ".zoomout", ".twopages"]],
+    [t("Edit"), ["text", "edittext", ".image", ".whiteout", ".shapes"]],
+    [t("Comment"), ["highlight", "note", ".draw", ".stamp"]],
+    [t("Fill & Sign"), ["fill", "sign"]],
+    [t("Pages"), ["pages", ".rotl", ".rotr", ".duplicate"]],
+    [t("Protect"), ["redact"]],
+  ]],
+  ["edit", t("Edit"), [
+    [t("Text"), ["text", "edittext", "whiteout"]],
+    [t("Insert"), ["image", "shapes", "draw", "stamp"]],
+    [t("Pages"), ["numbers", "watermark"]],
+    [t("Find"), ["find"]],
+  ]],
+  ["comment", t("Comment"), [
+    [t("Mark up"), ["highlight", "note"]],
+    [t("Draw"), ["draw", "shapes"]],
+    [t("Stamp"), ["stamp"]],
+  ]],
+  ["sign", t("Fill & Sign"), [
+    [t("Fill in"), ["fill", "text", ".clearform"]],
+    [t("Sign"), ["sign", "esign"]],
+    [t("Stamp"), ["stamp"]],
+    [t("Check"), ["signatures"]],
+  ]],
+  ["protect", t("Protect"), [
+    [t("Remove"), ["redact", "whiteout"]],
+    [t("Check"), ["safe", ".hiddentext", ".hiddeninfo", ".personal"]],
+    [t("Lock"), ["protect"]],
+  ]],
+  ["pages", t("Pages"), [
+    [t("Organize"), ["pages", ".rotl", ".rotr", ".duplicate", ".reverse", ".interleave"]],
+    [t("Insert"), [".blankpage", ".addfiles"]],
+    [t("Change"), ["crop", "numbers", "watermark"]],
+    [t("Split"), [".extractpage", ".split"]],
+  ]],
+  ["convert", t("Convert"), [
+    [t("Create"), ["write", "imagestopdf", "einvoice"]],
+    [t("Export"), ["convert"]],
+    [t("Improve"), ["ocr", "compress"]],
+    [t("Compare"), ["compare"]],
+  ]],
+  ["view", t("View"), [
+    [t("Zoom"), ["fitwidth", "fitpage", ".zoomin", ".zoomout"]],
+    [t("Page display"), ["twopages", "fullscreen", "night"]],
+    [t("Document"), ["find", "props"]],
+  ]],
+];
+
+function ribbonButton(id, empty, small) {
+  const cls = "rb-btn" + (small ? " small" : "");
+  const size = small ? 16 : 22;
+  const tool = toolById(id);
+  if (tool) {
+    const pressed = !empty && (tool.on ? tool.on() : !tool.action && state.tool === tool.id && state.view === "edit");
+    return h("button", { type: "button", class: cls, "data-tool": tool.id, "aria-pressed": String(pressed),
+      title: empty && !tool.always ? t("{label}: open a PDF first", { label: tool.label }) : tool.hint || tool.label,
+      onclick: () => { endPeek(); activateTool(tool); } }, icon(tool.icon, size), h("span", { class: "lbl" }, tool.short || tool.label));
+  }
+  const x = RB_EXTRA[id];
+  if (!x) return null;
+  const disabled = !empty && x.enabled ? !x.enabled() : false;
+  return h("button", { type: "button", class: cls, "data-action": id, "aria-pressed": x.on ? String(!empty && x.on()) : null, disabled: disabled || null,
+    title: empty && !x.always ? t("{label}: open a PDF first", { label: x.label() }) : x.label(),
+    onclick: () => {
+      endPeek();
+      if (!x.always && !state.pages.length) return chooseFiles({ images: false, intent: { after: () => x.run() } });
+      x.run();
+    } }, icon(x.icon, size), h("span", { class: "lbl" }, x.label()));
+}
+
+function ribbonGroup([glabel, ids], empty) {
+  const items = [];
+  let col = null;
+  for (const raw of ids) {
+    const small = raw.startsWith(".");
+    const b = ribbonButton(small ? raw.slice(1) : raw, empty, small);
+    if (!b) continue;
+    if (!small) { col = null; items.push(b); continue; }
+    if (!col || col.childElementCount === 3) { col = h("div", { class: "rb-col" }); items.push(col); }
+    col.append(b);
+  }
+  return h("div", { class: "rb-group", role: "group", "aria-label": glabel },
+    h("div", { class: "rb-btns" }, items),
+    h("div", { class: "rb-glabel", "aria-hidden": "true" }, glabel));
+}
+
+function endPeek() {
+  if (!ribbonPeek) return;
+  ribbonPeek = false;
+  requestAnimationFrame(() => renderRail());
+}
+
+// Re-drawing the tool bar replaces its buttons: the keyboard focus goes back to the same button.
+function focusKey(el) {
+  if (!el || !$("#rail").contains(el)) return null;
+  if (el.id) return "#" + el.id;
+  if (el.dataset.tool) return `[data-tool="${el.dataset.tool}"]`;
+  if (el.dataset.action) return `[data-action="${el.dataset.action}"]`;
+  if (el.classList.contains("rb-collapse")) return ".rb-collapse";
+  if (el.classList.contains("rail-toggle")) return ".rail-toggle";
+  return null;
+}
+
+// a window too narrow for every name: the small buttons keep only their icon
+function fitRibbon() {
+  const bar = $("#rbpanel");
+  if (!bar || bar.hidden) return;
+  bar.classList.remove("tight");
+  if (bar.scrollWidth > bar.clientWidth + 1) bar.classList.add("tight");
+}
+window.addEventListener("resize", debounce(() => { if (useRibbon()) fitRibbon(); }, 120));
+
+function renderRibbon() {
+  const rail = $("#rail");
+  const keep = focusKey(document.activeElement);
+  const tabs = RIBBON();
+  if (!tabs.some(([id]) => id === ribbonTab)) ribbonTab = "home";
+  const empty = !state.pages.length;
+  const onTabKey = (e) => {
+    const ids = tabs.map(([id]) => id);
+    let i = ids.indexOf(ribbonTab);
+    if (e.key === "ArrowRight") i = (i + 1) % ids.length;
+    else if (e.key === "ArrowLeft") i = (i - 1 + ids.length) % ids.length;
+    else if (e.key === "Home") i = 0;
+    else if (e.key === "End") i = ids.length - 1;
+    else if (e.key === "ArrowDown" && (!ribbonCollapsed || ribbonPeek)) { e.preventDefault(); $("#rbpanel button:not(:disabled)")?.focus(); return; }
+    else return;
+    e.preventDefault();
+    ribbonTab = ids[i];
+    renderRibbon();
+    $("#rbtab-" + ribbonTab)?.focus();
+  };
+  // the tab list holds only the tabs (ARIA); the collapse button sits next to it
+  const tablist = h("div", { class: "rb-head" },
+    h("div", { class: "rb-tabs", role: "tablist", "aria-label": t("Tool tabs") },
+      tabs.map(([id, label]) => h("button", {
+        type: "button", role: "tab", id: "rbtab-" + id, "aria-selected": String(id === ribbonTab), "aria-controls": "rbpanel", tabindex: id === ribbonTab ? "0" : "-1",
+        onclick: () => { if (ribbonCollapsed) ribbonPeek = !(ribbonPeek && ribbonTab === id); ribbonTab = id; renderRibbon(); },
+        ondblclick: () => setRibbonCollapsed(!ribbonCollapsed),
+        onkeydown: onTabKey,
+      }, label))),
+    h("button", { type: "button", class: "rb-collapse ghost icon", "aria-pressed": String(ribbonCollapsed),
+      title: ribbonCollapsed ? t("Keep the ribbon open (Ctrl+F1)") : t("Collapse the ribbon to the tab names (Ctrl+F1)"),
+      "aria-label": ribbonCollapsed ? t("Keep the ribbon open") : t("Collapse the ribbon"),
+      onclick: () => setRibbonCollapsed(!ribbonCollapsed) }, icon(ribbonCollapsed ? "chevdown" : "chevup", 18)));
+  const groups = tabs.find(([id]) => id === ribbonTab)[2];
+  const show = !ribbonCollapsed || ribbonPeek;
+  const bar = h("div", { class: "rb-bar" + (ribbonCollapsed && ribbonPeek ? " peek" : ""), id: "rbpanel", role: "tabpanel", "aria-labelledby": "rbtab-" + ribbonTab, hidden: !show || null },
+    groups.map((g) => ribbonGroup(g, empty)));
+  rail.replaceChildren(tablist, bar);
+  fitRibbon();
+  if (keep) rail.querySelector(keep)?.focus();
+}
+// a peeking ribbon closes when you click elsewhere, or with Esc
+document.addEventListener("pointerdown", (e) => { if (ribbonPeek && !$("#rail").contains(e.target)) { ribbonPeek = false; renderRail(); } }, true);
 
 export function setTool(id) {
   finishEdit();
@@ -458,7 +717,7 @@ function swatches(list, current, onPick) {
 
 function seg(options, current, onPick, label) {
   return h("span", { class: "seg", role: "radiogroup", "aria-label": label }, options.map(([v, text, ic]) =>
-    h("button", { type: "button", "aria-pressed": String(v === current), title: text, onclick: () => onPick(v) }, ic ? icon(ic, 18) : text)));
+    h("button", { type: "button", "aria-pressed": String(v === current), title: text, "aria-label": ic ? text : null, onclick: () => onPick(v) }, ic ? icon(ic, 18) : text)));
 }
 
 function textControls(get, set) {
@@ -501,6 +760,9 @@ function renderCtx() {
       parts.push(h("label", {}, t("Opacity"), h("input", { type: "range", min: 0.1, max: 1, step: 0.05, value: o.opacity ?? 1, style: { width: "110px" }, onchange: (e) => updateSelected(t("Change opacity"), (x) => (x.opacity = Number(e.target.value))) })));
       parts.push(h("span", { class: "hint" }, t("Drag a corner to resize. Hold Shift to stretch.")));
     }
+    if (["image", "text", "ink", "rect", "ellipse", "line"].includes(o.type) && state.pages.length > 1) {
+      parts.push(h("button", { type: "button", class: "secondary", title: t("Put a copy at the same place on every other page"), onclick: () => copyToAllPages(sel.key, sel.id) }, icon("allpages", 18), t("On every page")));
+    }
     if (o.type === "redact") parts.push(h("span", { class: "hint" }, t("Removed for good when you download.")));
     if (o.type === "whiteout") parts.push(h("span", { class: "hint" }, t("Hides what is under it, but does not delete it.")));
     parts.push(h("span", { class: "grow" }));
@@ -519,6 +781,9 @@ function renderCtx() {
       if (st.shape.kind === "rect" || st.shape.kind === "ellipse") parts.push(h("label", {}, h("input", { type: "checkbox", checked: Boolean(st.shape.fill), onchange: (e) => (st.shape.fill = e.target.checked ? st.shape.color : "") }), t("Filled")));
     } else if (state.tool === "highlight") {
       parts.push(swatches(HL_COLORS, st.highlight.color, (c) => { st.highlight.color = c; renderCtx(); }));
+    } else if (state.tool === "fill") {
+      parts.push(...fillControls(st.fill, renderCtx, { swatches, seg, colors: COLORS }));
+      parts.push(h("button", { type: "button", class: "secondary", onclick: () => togglePanel("stamp", stampDialog) }, icon("stamp", 18), t("Stamp…")));
     }
     if (cur?.hint) parts.push(h("span", { class: "hint" }, cur.hint));
     parts.push(h("span", { class: "grow" }));
@@ -1116,14 +1381,38 @@ async function makeDefaultPdfApp() {
   defaultAppGuide({ openSettings: openWindowsDefaults });
 }
 
-// The first time the installed app opens on its own (not from a PDF), offer it once.
-function offerDefaultOnce() {
-  if (!canMakeDefault || !standalone()) return;
+/* At start-up, like desktop PDF apps, the installed app asks whether it should open your PDFs. A web app can't
+   see which app Windows uses for .pdf, so it stops asking once it has been started from a PDF (then it opens
+   PDFs already), after "Yes", or when "Ask again when Anchor PDF starts" is unticked. */
+const ASK_KEY = "anchor-pdf:default-ask"; // "0": don't ask at start-up
+const FROM_FILE_KEY = "anchor-pdf:started-from-file"; // "1": started from a PDF at least once
+let launchedWithFiles = false;
+function askAtStart() { try { return localStorage.getItem(ASK_KEY) !== "0" && localStorage.getItem(FROM_FILE_KEY) !== "1"; } catch { return false; } }
+function setAskAtStart(on) {
+  try {
+    if (on) { localStorage.removeItem(ASK_KEY); localStorage.removeItem(FROM_FILE_KEY); } else localStorage.setItem(ASK_KEY, "0");
+  } catch { /* private mode: asked again next time */ }
+}
+function startupDefaultQuestion() {
+  if (!canMakeDefault || !standalone() || !askAtStart()) return;
   setTimeout(() => {
-    if (state.pages.length) return; // opened from a PDF: it already is the PDF app, or close to it
-    try { if (localStorage.getItem("anchor-pdf:default-offered")) return; localStorage.setItem("anchor-pdf:default-offered", "1"); } catch { return; }
-    toast(t("Open PDFs with Anchor PDF when you double-click them?"), "info", 20000, { label: t("Yes, set it up"), run: makeDefaultPdfApp });
-  }, 2500);
+    // opened from a PDF, or busy with something already: not now
+    if (launchedWithFiles || state.pages.length || $("#dialog").open || commandsOpen()) return;
+    let again = true, yes = false;
+    const { close } = openDialog({
+      title: t("Open PDFs with Anchor PDF?"),
+      body: h("div", { class: "options" },
+        h("p", {}, t("Make Anchor PDF the app that opens when you double-click a PDF.")),
+        h("p", { class: "muted" }, t("Windows lets only you change this, in its own Settings. Anchor PDF takes you to the right page and shows the last clicks.")),
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: true, onchange: (e) => (again = e.target.checked) }), t("Ask again when Anchor PDF starts"))),
+      actions: [
+        h("button", { type: "button", class: "ghost", onclick: () => close() }, t("Not now")),
+        h("button", { type: "button", class: "primary", onclick: () => { yes = true; close(); makeDefaultPdfApp(); } }, t("Yes, set it up")),
+      ],
+      // after Yes it doesn't ask again: the app can't check the result, and the menu keeps the way back
+      onClose: () => setAskAtStart(!yes && again),
+    });
+  }, 1200);
 }
 
 // Browsers never let a page open their developer tools, so the menu shows the key instead.
@@ -1694,6 +1983,8 @@ function wireKeys() {
     }
     if (mod(e) && k === "p") { e.preventDefault(); doPrint(); return; }
     if (mod(e) && k === "k") { e.preventDefault(); if (!commandsOpen()) openCommandBar(); return; }
+    if (e.ctrlKey && e.key === "F1" && useRibbon()) { e.preventDefault(); setRibbonCollapsed(!ribbonCollapsed); return; }
+    if (e.key === "Escape" && ribbonPeek) { e.preventDefault(); ribbonPeek = false; renderRail(); $("#rbtab-" + ribbonTab)?.focus(); return; }
     if (!state.pages.length) return;
     if (app.classList.contains("reading")) {
       if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(e.key)) { e.preventDefault(); step(1); }
@@ -1722,8 +2013,9 @@ function init() {
   translatePage();
   app.dataset.tool = state.tool;
   initViewer();
-  initOrganizer({ rotate: rotatePages, addFiles: () => chooseFiles({ insertAt: state.pages.length }) });
-  initSidebar({ rotate: rotatePages, addFiles: (at) => chooseFiles({ insertAt: at }) });
+  const pageTools = { duplicate: duplicatePages, reverse: reversePages, interleave: interleaveDialog, crop: (o) => togglePanel("crop", () => cropDialog(o)) };
+  initOrganizer({ rotate: rotatePages, addFiles: () => chooseFiles({ insertAt: state.pages.length }), ...pageTools });
+  initSidebar({ rotate: rotatePages, addFiles: (at) => chooseFiles({ insertAt: at }), ...pageTools });
   initCompare({ show: () => setView("compare"), hide: (prev) => setView(prev && prev !== "compare" ? prev : "edit") });
   wireTopbar();
   wireFilePicker();
@@ -1762,6 +2054,11 @@ function init() {
     if (what === "ocr-done") checkScanned();
     if (what === "need-signature") signatureDialog();
     if (what === "need-image") pickImage();
+    if (what === "fill-click") {
+      const objs = fillObjects(detail.pt, state.style.fill, uid);
+      if (!objs) toast(state.style.fill.kind === "name" ? t("Type your name in the bar above the page first.") : t("Type your initials in the bar above the page first."));
+      else editObjects(detail.key, t("Fill in"), (list) => list.push(...objs));
+    }
     if (what === "open-split") splitDialog();
     if (what === "download-pages") downloadDialog(detail.pages, detail.name);
     if (what === "placing" && !state.placing && state.tool !== "select" && ["sign", "image"].includes(state.tool)) setTool("select");
@@ -1810,11 +2107,13 @@ function init() {
       },
     };
   }
-  offerDefaultOnce();
+  startupDefaultQuestion();
   // Files opened with "Open with" when installed as an app
   if ("launchQueue" in window) {
     window.launchQueue.setConsumer(async (params) => {
       if (!params.files?.length) return;
+      launchedWithFiles = true;
+      try { localStorage.setItem(FROM_FILE_KEY, "1"); } catch { /* private mode */ }
       const files = await Promise.all(params.files.map((fh) => fh.getFile()));
       // each file you open with "Open with" (or by double-clicking it) gets its own tab
       for (const [i, f] of files.entries()) await openFiles([f], { handle: params.files[i], newTab: state.pages.length > 0 });

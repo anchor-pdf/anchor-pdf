@@ -4,6 +4,7 @@ shows no unfilled {placeholders}, and opens its panels without errors.
 Run with the app served at http://127.0.0.1:8765/ (or pass another base URL)."""
 import sys, os, re, time
 from playwright.sync_api import sync_playwright
+LAYOUT_JS = "localStorage.setItem('anchor-pdf:layout', '%s')" % os.environ.get("LAYOUT", "side")
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
 FIX = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -42,6 +43,7 @@ with sync_playwright() as p:
     english = None
     for lang in ["en"] + langs:
         ctx = browser.new_context(viewport={"width": 1366, "height": 768}, bypass_csp=os.environ.get("CSP") != "1")
+        ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
         if lang != "en":
             ctx.add_init_script(f"localStorage.setItem('anchor-pdf:lang', '{lang}')")
         if os.environ.get("TEXT_SIZE"):  # e.g. TEXT_SIZE=1.5: the largest interface text in Appearance

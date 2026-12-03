@@ -2,24 +2,25 @@
 VOICE: a calm, precise workbench; it gets out of the way of the document.
 IDEA: a sheet of paper held safe at anchor: the page is the hero, tools sit at the edges.
 PICTURE: the open document itself, large and white, with your edits floating on it.
-COLOUR and TYPE: paper white, harbour green #1d6b47 for actions, highlighter yellow #ffd400 as the one accent; system UI type.
+COLOUR and TYPE: paper white, anchor red #c8072d for actions (other accent colours in Appearance), neutral greys,
+highlighter yellow #ffd400 as the one accent; system UI type.
 LAYOUT: a PDF viewer first. Tool rail left, page thumbnails and bookmarks beside it, pages centred,
 tool settings in a side panel on the right so the page stays in view; on phones the rail moves to the bottom.
 */
 :root {
   color-scheme: light dark;
-  --brand: light-dark(#1d6b47, #5cc28f);
-  --brand-strong: light-dark(#14523a, #7fd6a8);
-  --brand-soft: light-dark(#e3f1e9, #1d3b2c);
-  --on-brand: light-dark(#ffffff, #07130d);
+  --brand: light-dark(#c8072d, #ff8d8b);
+  --brand-strong: light-dark(#91021e, #ffc0bd);
+  --brand-soft: light-dark(#ffebe9, #462625);
+  --on-brand: light-dark(#ffffff, #1b0a09);
   --accent: #ffd400;
-  --bg: light-dark(#eceeea, #101412);
-  --panel: light-dark(#ffffff, #181d1a);
+  --bg: light-dark(#efeff1, #121214);
+  --panel: light-dark(#ffffff, #1b1b1f);
   --paper: #ffffff;
-  --ink: light-dark(#18201b, #e5ebe7);
-  --muted: light-dark(#5b6760, #9aa9a0);
-  --line: light-dark(#d9dfda, #2a322d);
-  --hover: light-dark(#f1f4f1, #222924);
+  --ink: light-dark(#1b1b1f, #e8e8eb);
+  --muted: light-dark(#5d5f66, #a1a2a9);
+  --line: light-dark(#dcdde2, #2e2f35);
+  --hover: light-dark(#f2f2f5, #26272c);
   --danger: light-dark(#b3261e, #ff8a80);
   --sel: #1a73e8;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 4px 14px rgb(0 0 0 / 0.08);
@@ -33,6 +34,7 @@ tool settings in a side panel on the right so the page stays in view; on phones 
    on the panel and on the background, at least 4.5 to 1 in light and in dark (tests/a11y.py checks every pair).
    The nine hues follow the GNOME desktop's accent colours; in light mode they are darker shades, so white text
    on them stays readable (a light yellow would give 1.3 to 1). */
+:root[data-accent="green"] { --brand: light-dark(#1d6b47, #5cc28f); --brand-strong: light-dark(#14523a, #7fd6a8); --brand-soft: light-dark(#e3f1e9, #1d3b2c); --on-brand: light-dark(#ffffff, #07130d); }
 :root[data-accent="teal"] { --brand: light-dark(#066e7e, #41bcd2); --brand-strong: light-dark(#024f5a, #89e1f3); --brand-soft: light-dark(#dcf6fb, #07373f); --on-brand: light-dark(#ffffff, #001317); }
 :root[data-accent="blue"] { --brand: light-dark(#1d4ed8, #7aa7ff); --brand-strong: light-dark(#1e3a8a, #a9c4ff); --brand-soft: light-dark(#e7eefc, #18264a); --on-brand: light-dark(#ffffff, #071228); }
 :root[data-accent="purple"] { --brand: light-dark(#6d28d9, #b49cff); --brand-strong: light-dark(#4c1d95, #cdbbff); --brand-soft: light-dark(#efe9fc, #2a1d4a); --on-brand: light-dark(#ffffff, #150a2e); }
@@ -242,17 +244,63 @@ html:not([data-ready]) :is(.top-actions, .how) { visibility: hidden; }
    the buttons touch (no gap), so 24-pixel targets stay 24 pixels apart */
 @media (max-height: 1050px) and (min-width: 761px) {
   .rail { padding: 2px 6px; gap: 0; }
-  .rail button { min-height: 27px; padding: 0 2px; gap: 0; font-size: calc(9.5px * var(--text-scale, 1)); }
+  .rail button { min-height: 26px; padding: 0 2px; gap: 0; font-size: calc(9.5px * var(--text-scale, 1)); }
   .rail button .lbl { line-height: 1; }
   .rail button .ic svg { width: 16px; height: 16px; }
-  .rail .grp { font-size: 0; padding: 0; margin: 2px 10px; }
+  .rail .grp { font-size: 0; padding: 0; margin: 1px 10px; }
   :root[data-rail-wide] #app .rail button { min-height: 24px; padding: 1px 10px; font-size: calc(12px * var(--text-scale, 1)); }
   :root[data-rail-wide] #app .rail button .ic svg { width: 16px; height: 16px; }
-  :root[data-rail-wide] #app .rail .grp { font-size: calc(9px * var(--text-scale, 1)); line-height: 1.1; padding: 2px 10px 0; margin: 1px 0 0; }
+  :root[data-rail-wide] #app .rail .grp { font-size: calc(9px * var(--text-scale, 1)); line-height: 1.1; padding: 1px 10px 0; margin: 1px 0 0; }
 }
 /* on really short screens the wide/narrow switch moves to the menu, to keep every tool in view */
 @media (max-height: 900px) and (min-width: 761px) {
   .rail .rail-toggle { display: none; }
+}
+/* ---------- the ribbon: the tools in tabs on top, like Word and Excel (Appearance › Where the tools are) ----------
+   The tab row stays; the buttons under it can collapse to give the page more room (Ctrl+F1). Windows narrower
+   than 761 pixels keep the tool bar at the bottom. */
+:root[data-layout="ribbon"] #app .workspace {
+  grid-template-columns: var(--thumbs) minmax(0, 1fr) var(--panel-w);
+  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "rail rail rail" "ctx ctx panel" "find find panel" "note note panel" "side main panel" "status status panel";
+}
+:root[data-layout="ribbon"] #app[data-view="welcome"] .workspace, :root[data-layout="ribbon"] #app[data-view="organize"] .workspace { grid-template-columns: 0 minmax(0, 1fr) var(--panel-w); }
+:root[data-layout="ribbon"] #app .rail { position: relative; z-index: 20; flex-direction: column; gap: 0; padding: 0; overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
+.rb-head { display: flex; align-items: flex-end; gap: 8px; padding: 2px 8px 0; }
+.rb-tabs { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+:root[data-layout="ribbon"] #app .rail .rb-tabs button[role="tab"] {
+  flex: none; flex-direction: row; min-height: 34px; padding: 0 14px; border-radius: 8px 8px 0 0; border-bottom: 3px solid transparent;
+  font-size: calc(13.5px * var(--text-scale, 1)); font-weight: 600; color: var(--muted); white-space: nowrap; line-height: 1.2;
+}
+:root[data-layout="ribbon"] #app .rail .rb-tabs button[role="tab"]:hover { color: var(--ink); background: var(--hover); }
+:root[data-layout="ribbon"] #app .rail .rb-tabs button[aria-selected="true"] { color: var(--brand-strong); border-bottom-color: var(--brand); }
+:root[data-layout="ribbon"] #app .rail .rb-head .rb-collapse { flex: none; flex-direction: row; width: 34px; min-height: 30px; margin: 0 0 2px; padding: 0; border-radius: 8px; color: var(--muted); }
+.rb-bar { display: flex; align-items: stretch; padding: 4px 4px 0; border-top: 1px solid var(--line); background: var(--panel); overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; }
+/* collapsed: a click on a tab shows its buttons over the page until one is used */
+.rb-bar.peek { position: absolute; left: 0; right: 0; top: 100%; border-bottom: 1px solid var(--line); box-shadow: 0 10px 24px rgb(0 0 0 / 0.16); }
+.rb-group { flex: none; display: flex; flex-direction: column; padding: 0 6px; border-right: 1px solid var(--line); }
+.rb-group:last-child { border-right: 0; }
+.rb-btns { flex: 1; display: flex; align-items: stretch; gap: 2px; min-height: 72px; }
+.rb-col { display: flex; flex-direction: column; justify-content: flex-start; gap: 0; }
+.rb-glabel { padding: 2px 0 4px; text-align: center; font-size: calc(11px * var(--text-scale, 1)); color: var(--muted); white-space: nowrap; user-select: none; }
+:root[data-layout="ribbon"] #app .rail .rb-btn {
+  flex: none; flex-direction: column; justify-content: center; gap: 3px; min-height: 66px; min-width: calc(50px * var(--text-scale, 1)); max-width: calc(88px * var(--text-scale, 1));
+  padding: 4px 6px; border-radius: 8px; font-size: calc(12px * var(--text-scale, 1)); font-weight: 500; line-height: 1.1; color: var(--ink); white-space: normal; text-align: center;
+}
+:root[data-layout="ribbon"] #app .rail .rb-btn .ic svg { width: 22px; height: 22px; }
+:root[data-layout="ribbon"] #app .rail .rb-btn.small { flex-direction: row; justify-content: flex-start; gap: 6px; min-height: 24px; min-width: 0; max-width: none; padding: 0 8px 0 5px; white-space: nowrap; text-align: left; }
+:root[data-layout="ribbon"] #app .rail .rb-btn.small .ic svg { width: 16px; height: 16px; }
+:root[data-layout="ribbon"] #app .rail .rb-btn[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand-strong); }
+:root[data-layout="ribbon"] #app .rail .rb-btn:disabled { opacity: 0.45; }
+:root[data-layout="ribbon"][data-contrast="more"] #app .rail .rb-btn[aria-pressed="true"] { outline: 2px solid var(--brand-strong); outline-offset: -2px; }
+/* a window too narrow for every name: the small buttons keep their icon (the name shows on hover) */
+.rb-bar.tight .rb-group { padding: 0 3px; }
+.rb-bar.tight .rb-btn.small .lbl { display: none; }
+:root[data-layout="ribbon"] #app .rail .rb-bar.tight .rb-btn:not(.small) { min-width: calc(44px * var(--text-scale, 1)); padding: 3px; }
+/* short screens: a lower ribbon */
+@media (max-height: 820px) {
+  :root[data-layout="ribbon"] #app .rail .rb-tabs button[role="tab"] { min-height: 30px; }
+  .rb-glabel { padding: 1px 0 2px; }
 }
 .ctxbar {
   grid-area: ctx; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 52px; padding: 8px 14px;
@@ -334,6 +382,9 @@ html:not([data-ready]) :is(.top-actions, .how) { visibility: hidden; }
 #app[data-tool="draw"] .page, #app[data-tool="shapes"] .page, #app[data-tool="whiteout"] .page, #app[data-tool="redact"] .page, #app[data-tool="text"] .page, #app[data-tool="note"] .page { cursor: crosshair; touch-action: none; }
 #app[data-tool="highlight"] .page, #app[data-tool="select"] .page { cursor: text; }
 #app[data-tool="edittext"] .page { cursor: pointer; }
+#app[data-tool="hand"] .page, #app[data-tool="hand"] .page .obj { cursor: grab; }
+#app[data-panning] .page, #app[data-panning] .page * { cursor: grabbing !important; user-select: none; }
+#app[data-tool="fill"] .page { cursor: crosshair; }
 #app[data-placing] .page { cursor: copy; touch-action: none; }
 
 /* objects you add */
@@ -360,6 +411,17 @@ textarea.obj-text { background: rgb(255 255 255 / 0.4); border: 0; outline: calc
 .drag-box { position: absolute; border: calc(1.5px * var(--inv)) dashed var(--sel); background: rgb(26 115 232 / 0.06); pointer-events: none; }
 .ghost-img { position: absolute; opacity: 0.7; pointer-events: none; outline: calc(1px * var(--inv)) dashed var(--sel); }
 .preview-pn, .preview-wm { position: absolute; white-space: pre; pointer-events: none; font-kerning: none; line-height: 1.2; transform-origin: 0 0; }
+/* Crop: what will be hidden is shaded, the part that stays is framed */
+.crop-mask { position: absolute; background: rgb(0 0 0 / 0.45); pointer-events: none; }
+.crop-frame { position: absolute; pointer-events: none; outline: calc(2px * var(--inv)) dashed var(--brand); box-shadow: inset 0 0 0 calc(1px * var(--inv)) rgb(255 255 255 / 0.8); }
+/* Stamps: shown on white, as they will look on the page, in light and dark */
+.stamp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stamp-grid .stamp-btn { height: auto; min-height: 64px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.stamp-grid .stamp-btn:hover:not(:disabled) { background: #fff; border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+.stamp-btn img { display: block; max-width: 100%; max-height: 56px; margin: 0 auto; object-fit: contain; }
+.stamp-own { position: relative; display: grid; }
+.stamp-own .icon { position: absolute; top: 4px; right: 4px; width: 28px; min-height: 28px; background: var(--panel); }
+.stamp-add { grid-column: 1 / -1; justify-content: center; }
 
 /* selection */
 .selbox { position: absolute; pointer-events: none; outline: calc(1.5px * var(--inv)) solid var(--sel); }
@@ -386,7 +448,7 @@ textarea.obj-text { background: rgb(255 255 255 / 0.4); border: 0; outline: calc
 .pg-links { position: absolute; inset: 0; pointer-events: none; }
 .pg-link { position: absolute; pointer-events: auto; border-radius: 2px; cursor: pointer; }
 .pg-link:hover, .pg-link:focus-visible { background: rgb(29 107 71 / 0.12); outline: 1px solid rgb(29 107 71 / 0.45); }
-#app:not([data-tool="select"]) .pg-link, #app[data-placing] .pg-link { pointer-events: none; }
+#app:not([data-tool="select"]):not([data-tool="hand"]) .pg-link, #app[data-placing] .pg-link { pointer-events: none; }
 #app[data-tool="draw"] .field, #app[data-tool="shapes"] .field, #app[data-tool="whiteout"] .field, #app[data-tool="redact"] .field, #app[data-tool="highlight"] .field, #app[data-tool="note"] .field, #app[data-placing] .field { pointer-events: none; }
 
 /* the floating actions after selecting text */

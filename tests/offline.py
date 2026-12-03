@@ -8,6 +8,7 @@ Serves a copy of the app with a log of every file it sends, then checks in Chrom
 import os, re, sys, time, shutil, hashlib, tempfile, threading, functools, collections
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from playwright.sync_api import sync_playwright
+LAYOUT_JS = "localStorage.setItem('anchor-pdf:layout', '%s')" % os.environ.get("LAYOUT", "side")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "tests", "fixtures")
@@ -84,6 +85,7 @@ errors = []
 with sync_playwright() as p:
     b = p.chromium.launch()
     ctx = b.new_context()
+    ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     page = ctx.new_page()
     page.on("pageerror", lambda e: errors.append(str(e)))
 

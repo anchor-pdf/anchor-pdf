@@ -76,6 +76,7 @@ from pyhanko.sign.validation import validate_pdf_signature
 from pyhanko.sign.validation.status import SignatureCoverageLevel
 from pyhanko_certvalidator import ValidationContext
 from asn1crypto import x509 as a1x509
+LAYOUT_JS = "localStorage.setItem('anchor-pdf:layout', '%s')" % os.environ.get("LAYOUT", "side")
 
 HASHES = {"SHA-256": hashes.SHA256(), "SHA-384": hashes.SHA384(), "SHA-512": hashes.SHA512()}
 
@@ -102,6 +103,7 @@ with sync_playwright() as p:
             return {"signature": base64.b64encode(sig).decode(), "signatureAlgorithm": {"cryptoAlgorithm": "RSA", "hashFunction": hash_function, "paddingScheme": "PKCS1.5"}}
 
         ctx = browser.new_context(viewport={"width": 1366, "height": 900}, accept_downloads=True, bypass_csp=os.environ.get("CSP") != "1")
+        ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
         ctx.add_init_script(FAKE_EXTENSION)
         ctx.expose_function("__fakeCard", fake_card)
         page = ctx.new_page()
@@ -162,6 +164,7 @@ with sync_playwright() as p:
 
     # ---------- a PDF that is already signed: the app says so when it is opened
     ctx = browser.new_context(viewport={"width": 1366, "height": 900}, bypass_csp=True)
+    ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     page = ctx.new_page()
     page.goto(BASE); page.wait_for_selector(".task")
     page.set_input_files("#filePicker", [os.path.join(OUT, "signed-ec.pdf")])

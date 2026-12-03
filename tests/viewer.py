@@ -6,6 +6,7 @@ and the side panel that keeps the page in view."""
 import sys, os, time
 from playwright.sync_api import sync_playwright
 import pypdfium2 as pdfium
+LAYOUT_JS = "localStorage.setItem('anchor-pdf:layout', '%s')" % os.environ.get("LAYOUT", "side")
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "/tmp/anchor-shots"
@@ -57,6 +58,7 @@ def drop(page, name, x_frac):
 with sync_playwright() as p:
     browser = p.firefox.launch() if os.environ.get("BROWSER") == "firefox" else p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     ctx = browser.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True, bypass_csp=os.environ.get("CSP") != "1")
+    ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     page = ctx.new_page()
     page.on("console", lambda m: errors.append(f"console.{m.type}: {m.text}") if m.type in ("error", "warning") and not harmless(m.text) else None)
     page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
@@ -266,6 +268,7 @@ with sync_playwright() as p:
 
     # ---- wide or narrow tool bar, remembered
     wctx = browser.new_context(viewport={"width": 1500, "height": 1000}, bypass_csp=os.environ.get("CSP") != "1")
+    wctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     if os.environ.get("BROWSER") != "firefox":  # layout-shift timing is a Chromium feature
         wctx.add_init_script("window.__cls = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value; }).observe({ type: 'layout-shift', buffered: true });")
     wp = wctx.new_page()
@@ -295,6 +298,7 @@ with sync_playwright() as p:
 
     # ---- light or dark theme, remembered; automatic follows the device
     tctx = browser.new_context(viewport={"width": 1500, "height": 1000}, color_scheme="dark", bypass_csp=os.environ.get("CSP") != "1")
+    tctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     tp = tctx.new_page()
     tp.goto(BASE); tp.wait_for_selector(".task")
     bg = lambda: js(tp, "getComputedStyle(document.body).backgroundColor")
@@ -317,6 +321,7 @@ with sync_playwright() as p:
 
     # ---- "Nothing leaves your device": the live check, from the start screen and while working
     pctx = browser.new_context(viewport={"width": 1500, "height": 1000}, bypass_csp=os.environ.get("CSP") != "1")
+    pctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     pp = pctx.new_page()
     pp.goto(BASE); pp.wait_for_selector(".task")
     pp.click("#welcomeProof"); pp.wait_for_selector(".privacy-proof .proof strong")
@@ -341,6 +346,7 @@ with sync_playwright() as p:
 
     # ---- command bar (Ctrl+K), dark pages
     cctx = browser.new_context(viewport={"width": 1500, "height": 1000}, bypass_csp=os.environ.get("CSP") != "1")
+    cctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     cp = cctx.new_page()
     cp.goto(BASE); cp.wait_for_selector(".task")
     cp.set_input_files("#filePicker", [os.path.join(FIX, "sample.pdf")])

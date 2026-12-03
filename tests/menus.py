@@ -4,6 +4,7 @@ there, Developer tools), the colour palette, Send by e-mail, the search bubble, 
 my PDF app" (Windows only: it opens Windows' own Default apps page and shows the clicks left)."""
 import sys, os, time
 from playwright.sync_api import sync_playwright
+LAYOUT_JS = "localStorage.setItem('anchor-pdf:layout', '%s')" % os.environ.get("LAYOUT", "side")
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "/tmp/anchor-shots"
@@ -37,6 +38,7 @@ def toasts(page):
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     ctx = browser.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True, bypass_csp=os.environ.get("CSP") != "1")
+    ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     page = ctx.new_page()
     page.on("console", lambda m: m.type in ("error", "warning") and not any(h in m.text for h in HARMLESS) and errors.append(f"console.{m.type}: {m.text}"))
     page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
@@ -149,7 +151,7 @@ with sync_playwright() as pw:
     # ---------- nine colours, high contrast, Windows contrast themes, the dark pages button
     page.click("#btnLook"); page.wait_for_selector("#sidepanel .appearance .swatch")
     names = page.evaluate("[...document.querySelectorAll('#sidepanel .appearance .swatch')].map(s => s.getAttribute('aria-label'))")
-    check(names == ["Green", "Teal", "Blue", "Purple", "Rose", "Red", "Orange", "Yellow", "Graphite"], f"Appearance offers nine colours ({', '.join(names)})")
+    check(names == ["Red", "Green", "Teal", "Blue", "Purple", "Rose", "Orange", "Yellow", "Graphite"], f"Appearance offers nine colours, red first as the standard ({', '.join(names)})")
     row = page.evaluate("(() => { const r = [...document.querySelectorAll('#sidepanel .appearance .swatch')].map(s => s.getBoundingClientRect()); return [new Set(r.map(x => Math.round(x.top))).size, Math.round(r[0].width)]; })()")
     check(row[0] == 1 and row[1] >= 24, f"the nine colours fit on one row, each at least 24 px ({row[1]} px)")
     page.emulate_media(forced_colors="active"); time.sleep(0.3)
@@ -197,6 +199,7 @@ with sync_playwright() as pw:
                               user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0")
     # stands in for Windows: records the ms-settings: link instead of handing it to a Linux system that has no such page
     win.add_init_script("window.__links = []; const c = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { window.__links.push(this.href); if (this.href.startsWith('ms-settings:')) return; return c.call(this); };")
+    win.add_init_script(LAYOUT_JS)
     wp = win.new_page()
     wp.on("console", lambda m: m.type in ("error", "warning") and not any(h in m.text for h in HARMLESS) and errors.append(f"windows: console.{m.type}: {m.text}"))
     wp.on("pageerror", lambda e: errors.append(f"windows: pageerror: {e}"))

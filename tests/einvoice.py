@@ -9,6 +9,7 @@ import pikepdf
 from pypdf import PdfReader
 from playwright.sync_api import sync_playwright
 from make_einvoices import make
+LAYOUT_JS = "localStorage.setItem('anchor-pdf:layout', '%s')" % os.environ.get("LAYOUT", "side")
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "/tmp/anchor-shots"
@@ -60,6 +61,7 @@ def text_of(path):
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     ctx = browser.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True, bypass_csp=os.environ.get("CSP") != "1")
+    ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     page = ctx.new_page()
     page.on("console", lambda m: m.type in ("error", "warning") and not any(h in m.text for h in HARMLESS) and errors.append(f"{m.type}: {m.text}"))
     page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))

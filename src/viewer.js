@@ -23,6 +23,7 @@ export function initViewer() {
   pagesEl = $("#pages");
   io = new IntersectionObserver(onIntersect, { root: viewerEl, rootMargin: "120% 0px" });
   pagesEl.addEventListener("pointerdown", onPointerDown);
+  viewerEl.addEventListener("pointerdown", onHandDown, true);
   pagesEl.addEventListener("pointermove", onHover);
   pagesEl.addEventListener("dblclick", onDoubleClick);
   viewerEl.addEventListener("scroll", throttle(updateCurrent, 120), { passive: true });
@@ -409,10 +410,20 @@ function smoothPath(p) {
   return d + ` L${p[p.length - 2]} ${p[p.length - 1]}`;
 }
 
-/* ---------- page numbers, watermark and search previews ---------- */
+/* ---------- page numbers, watermark, crop and search previews ---------- */
+
+// While the Crop panel is open: the margins that will be cut ([top, right, bottom, left], points) on these pages.
+let cropPreview = null; // { keys: Set | null (all pages), m }
+export function setCropPreview(p) { cropPreview = p; redrawAll(); }
 
 function drawExtras(v) {
   v.extras.replaceChildren();
+  if (cropPreview && (!cropPreview.keys || cropPreview.keys.has(v.key))) {
+    const [t0, r0, b0, l0] = cropPreview.m, W = v.page.w, H = v.page.h;
+    const mask = (left, top, width, height) => v.extras.append(h("div", { class: "crop-mask", style: { left: px(left), top: px(top), width: px(Math.max(0, width)), height: px(Math.max(0, height)) } }));
+    mask(0, 0, W, t0); mask(0, H - b0, W, b0); mask(0, t0, l0, H - t0 - b0); mask(W - r0, t0, r0, H - t0 - b0);
+    v.extras.append(h("div", { class: "crop-frame", style: { left: px(l0), top: px(t0), width: px(Math.max(0, W - l0 - r0)), height: px(Math.max(0, H - t0 - b0)) } }));
+  }
   const idx = state.pages.indexOf(v.page);
   const pn = state.settings.pageNumbers;
   if (pn && idx + 1 >= (pn.from || 1)) {
@@ -548,12 +559,34 @@ function viewFromEvent(e) {
 
 const OBJECT_TOOLS = new Set(["select", "text", "edittext", "sign", "image"]);
 
+// The Hand tool: drag anywhere in the viewer to move the pages, like holding a sheet of paper.
+// Links and form fields still work under it.
+function onHandDown(e) {
+  if (state.tool !== "hand" || e.button !== 0 || state.placing) return;
+  if (e.target.closest?.(".field, .pg-link, .popover")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const app = document.getElementById("app");
+  const sx = e.clientX, sy = e.clientY, l = viewerEl.scrollLeft, tp = viewerEl.scrollTop;
+  app.dataset.panning = "1";
+  const move = (ev) => { viewerEl.scrollLeft = l - (ev.clientX - sx); viewerEl.scrollTop = tp - (ev.clientY - sy); };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    delete app.dataset.panning;
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+
 function onPointerDown(e) {
   if (e.button !== 0) return;
   const v = viewFromEvent(e);
   if (!v) return;
   if (e.target.closest(".field")) return; // form fields handle themselves
-  if (e.target.closest(".pg-link") && state.tool === "select" && !state.placing) return; // links handle themselves
+  if (e.target.closest(".pg-link") && (state.tool === "select" || state.tool === "hand") && !state.placing) return; // links handle themselves
   if (editing && e.target === editing.textarea) return;
   closePopover();
   const pt = toPage(v, e);
@@ -597,6 +630,7 @@ function onPointerDown(e) {
     case "whiteout": e.preventDefault(); return drawShape(v, e, pt, "whiteout");
     case "redact": e.preventDefault(); return drawShape(v, e, pt, "redact");
     case "note": e.preventDefault(); return addNote(v, pt);
+    case "fill": e.preventDefault(); emit("fill-click", { key: v.key, pt }); return;
     case "sign": emit("need-signature"); return;
     case "image": emit("need-image"); return;
     default: return;
@@ -642,7 +676,7 @@ function track(v, e, move, up) {
 
 /* ---------- moving and resizing ---------- */
 
-function moveObject(o, dx, dy) {
+export function moveObject(o, dx, dy) {
   switch (o.type) {
     case "line": o.x1 += dx; o.y1 += dy; o.x2 += dx; o.y2 += dy; break;
     case "ink": o.paths = o.paths.map((p) => p.map((n, i) => n + (i % 2 ? dy : dx))); break;
@@ -913,7 +947,7 @@ function textSelect(v, e, start, mode) {
 
 function addHighlight(v, quads, style = "highlight") {
   const color = state.style.highlight.color;
-  editObjects(v.key, t("Highlight"), (list) => list.push({ id: newId(), type: "highlight", style: style === "highlight" ? "" : style, quads, color }));
+  editObjects(v.key, t("Highlight"), (list) => list.push({ id: newId(), type: "highlight", style: style === "highlight" ? "" : style, quads, color, created: Date.now() }));
 }
 
 function openSelectionPopover(v, quads, text, ev, tmp) {
@@ -1040,7 +1074,7 @@ function drawShape(v, e, start, kind) {
 /* ---------- notes ---------- */
 
 function addNote(v, pt) {
-  const o = { id: newId(), type: "note", x: pt[0] - 10, y: pt[1] - 10, text: "" };
+  const o = { id: newId(), type: "note", x: pt[0] - 10, y: pt[1] - 10, text: "", created: Date.now() };
   editObjects(v.key, t("Add comment"), (l) => l.push(o));
   select(v.key, o.id);
   openNote(v, findObject(v.key, o.id), true);
@@ -1051,7 +1085,7 @@ function openNote(v, o, isNew = false) {
   ta.value = o.text || "";
   const save = () => {
     const text = ta.value.trim();
-    if (text !== (o.text || "")) editObjects(v.key, t("Edit comment"), (l) => { const x = l.find((n) => n.id === o.id); if (x) x.text = text; });
+    if (text !== (o.text || "")) editObjects(v.key, t("Edit comment"), (l) => { const x = l.find((n) => n.id === o.id); if (x) { x.text = text; if (!isNew) x.modified = Date.now(); } });
     closePopover();
   };
   const del = () => { editObjects(v.key, t("Delete comment"), (l) => l.splice(l.findIndex((n) => n.id === o.id), 1)); closePopover(); };

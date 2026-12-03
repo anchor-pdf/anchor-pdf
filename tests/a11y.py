@@ -7,6 +7,7 @@ import os, re, sys, time
 from make_signed import make
 from make_einvoices import make as make_einvoices
 from playwright.sync_api import sync_playwright
+LAYOUT_JS = "localStorage.setItem('anchor-pdf:layout', '%s')" % os.environ.get("LAYOUT", "side")
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,7 +37,7 @@ def pairs(block, names):
     return out
 ROOTVARS = pairs(re.search(r":root \{(.*?)\n\}", CSS, re.S).group(1), ("bg", "panel", "hover", "brand", "brand-strong", "brand-soft", "on-brand"))
 HIGH = pairs(re.search(r':root\[data-contrast="more"\] \{(.*?)\}', CSS, re.S).group(1), ("bg", "panel", "ink", "muted", "line", "hover"))
-ACCENTS = {"green": ROOTVARS}
+ACCENTS = {"standard (red)": ROOTVARS}
 for name, block in re.findall(r':root\[data-accent="(\w+)"\] \{(.*?)\}', CSS): ACCENTS[name] = pairs(block, ("brand", "brand-strong", "brand-soft", "on-brand"))
 contrast_problems = []
 for name, a in ACCENTS.items():
@@ -85,6 +86,7 @@ with sync_playwright() as p:
     for scheme in ("light", "dark"):
         # bypass_csp only lets the test add axe to the page; the app itself runs unchanged
         ctx = b.new_context(viewport={"width": 1366, "height": 768}, color_scheme=scheme, bypass_csp=True)
+        ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
         if HIGH_CONTRAST: ctx.add_init_script("localStorage.setItem('anchor-pdf:contrast', 'more')")
         page = ctx.new_page()
         page.goto(BASE); page.wait_for_selector(".task"); time.sleep(1)

@@ -4,6 +4,7 @@ import sys, os, time, zipfile, io
 from playwright.sync_api import sync_playwright
 import pypdfium2 as pdfium
 from pypdf import PdfReader
+LAYOUT_JS = "localStorage.setItem('anchor-pdf:layout', '%s')" % os.environ.get("LAYOUT", "side")
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "/tmp/anchor-tools"
@@ -57,6 +58,7 @@ def pt(page, i, x, y):
 with sync_playwright() as p:
     browser = p.firefox.launch() if os.environ.get("BROWSER") == "firefox" else p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     ctx = browser.new_context(viewport={"width": 1366, "height": 860}, accept_downloads=True, bypass_csp=os.environ.get("CSP") != "1")
+    ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
 
     # ---------- forms
     page = fresh(ctx, ["form.pdf"])
@@ -310,6 +312,7 @@ with sync_playwright() as p:
 
     # ---------- phone layout and dark mode
     mob = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, bypass_csp=True)
+    mob.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     page = mob.new_page()
     page.goto(BASE); page.wait_for_selector(".task")
     page.screenshot(path=os.path.join(OUT, "phone-welcome.png"))
@@ -321,6 +324,7 @@ with sync_playwright() as p:
     check(sw <= 392, f"no sideways scrolling on a phone (width {sw})")
     mob.close()
     dark = browser.new_context(viewport={"width": 1280, "height": 800}, color_scheme="dark", bypass_csp=True)
+    dark.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     page = dark.new_page()
     page.goto(BASE); page.wait_for_selector(".task")
     page.screenshot(path=os.path.join(OUT, "dark-welcome.png"))

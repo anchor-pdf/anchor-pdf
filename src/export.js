@@ -53,10 +53,10 @@ async function pageObjects(list) {
         out.push(o.quads ? { type: "redact", mode: "all", quads: o.quads } : { type: "redact", mode: "all", x: o.x, y: o.y, w: o.w, h: o.h });
         break;
       case "highlight":
-        out.push({ type: "highlight", quads: o.quads, color: hexToRgb(o.color), style: o.style === "underline" ? "underline" : o.style === "strike" ? "strike" : "highlight" });
+        out.push({ type: "highlight", quads: o.quads, color: hexToRgb(o.color), style: o.style === "underline" ? "underline" : o.style === "strike" ? "strike" : "highlight", created: o.created, modified: o.modified });
         break;
       case "note":
-        out.push({ type: "note", x: o.x, y: o.y, text: o.text || "" });
+        out.push({ type: "note", x: o.x, y: o.y, text: o.text || "", created: o.created, modified: o.modified });
         break;
       default:
         break;

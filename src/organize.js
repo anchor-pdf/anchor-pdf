@@ -74,10 +74,12 @@ const selected = new Set();
 let anchor = null;
 let rotateFn = null;
 let addFilesFn = null;
+let tools = {}; // duplicate, reverse, interleave, crop
 
-export function initOrganizer({ rotate, addFiles }) {
+export function initOrganizer({ rotate, addFiles, ...more }) {
   rotateFn = rotate;
   addFilesFn = addFiles;
+  tools = more;
   root = $("#organizer");
   on((what) => {
     if (state.view !== "organize") return;
@@ -105,6 +107,10 @@ export function render() {
     btn("rotr", "", () => rotateSelected(90), { disabled: none, title: t("Rotate right") }),
     btn("trash", t("Delete"), deleteSelected, { disabled: none, cls: "danger" }),
     btn("extract", t("Extract"), extractSelected, { disabled: none, title: t("Download the selected pages as a new PDF") }),
+    btn("copy", t("Duplicate"), () => tools.duplicate([...selected]), { disabled: none, title: t("Duplicate the selected pages") }),
+    btn("reverse", t("Reverse"), () => tools.reverse([...selected]), { title: selected.size > 1 ? t("Reverse the order of the selected pages") : t("Reverse the order of all pages") }),
+    btn("interleave", t("Interleave…"), () => tools.interleave(), { title: t("Fronts first, then backs: put every back after its front") }),
+    btn("crop", t("Crop…"), () => tools.crop({ selected: [...selected] }), { title: t("Cut away the edges of pages") }),
     btn("split", t("Split…"), () => emit("open-split")),
     h("button", { class: "ghost", onclick: () => { if (selected.size === n) selected.clear(); else state.pages.forEach((p) => selected.add(p.key)); render(); } }, selected.size === n ? t("Select none") : t("Select all")),
     h("button", { class: "primary", onclick: () => emit("set-view", "edit") }, t("Done")),

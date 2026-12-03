@@ -9,6 +9,7 @@ import pikepdf
 from pypdf import PdfReader
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
+LAYOUT_JS = "localStorage.setItem('anchor-pdf:layout', '%s')" % os.environ.get("LAYOUT", "side")
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "/tmp/anchor-shots"
@@ -65,6 +66,7 @@ def make_pdf(page):
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     ctx = browser.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True, bypass_csp=os.environ.get("CSP") != "1")
+    ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     page = ctx.new_page()
     page.on("console", lambda m: m.type in ("error", "warning") and errors.append(f"{m.type}: {m.text}"))
     page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
@@ -192,6 +194,7 @@ with sync_playwright() as pw:
 
     # ---- on a phone: the ribbon is one row you swipe sideways, nothing sticks out
     phone = browser.new_context(viewport={"width": 390, "height": 844}, bypass_csp=os.environ.get("CSP") != "1").new_page()
+    phone.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     phone.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
     phone.goto(BASE); phone.wait_for_selector(".task")
     phone.click(".task:has-text('Write a document')"); phone.wait_for_selector("dialog.writer[open] .wr-page"); time.sleep(0.4)
@@ -205,6 +208,7 @@ with sync_playwright() as pw:
 
     # ---- offline before the engine was ever downloaded: a clear message, and the text stays
     off = browser.new_context(viewport={"width": 1400, "height": 900}, service_workers="block", bypass_csp=os.environ.get("CSP") != "1").new_page()
+    off.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     off.route("**/vendor/typst/**", lambda r: r.abort())
     off.goto(BASE); off.wait_for_selector(".task")
     off.click(".task[data-task=writer]"); off.wait_for_selector("dialog.writer[open] .wr-page")

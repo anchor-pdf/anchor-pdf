@@ -651,6 +651,101 @@ export function createEngine(mupdf, host) {
     return { w: b[2] - b[0], h: b[3] - b[1] };
   }
 
+  // A second, independent copy of a page, added at the end of its own document (the page list decides
+  // where it shows). It shares the page's content and resources, so the file does not grow; comments are
+  // copied, form fields stay on the original only (a field can only live in one place).
+  function duplicatePage(id, index) {
+    const { doc } = entry(id);
+    const src = doc.findPage(index);
+    const copy = doc.newDictionary();
+    src.forEach((v, k) => { if (k !== "Parent" && k !== "Annots") copy.put(k, v); });
+    for (const k of ["MediaBox", "CropBox", "Resources", "Rotate"]) {
+      if (copy.get(k).isNull()) { const v = src.getInheritable(k); if (!v.isNull()) copy.put(k, v); }
+    }
+    const annots = src.get("Annots");
+    if (annots.isArray()) {
+      const list = doc.newArray();
+      annots.forEach((a) => {
+        const ad = a.resolve();
+        const sub = ad.get("Subtype").isNull() ? "" : ad.get("Subtype").asName();
+        if (sub === "Widget" || sub === "Popup") return;
+        const c = doc.newDictionary();
+        ad.forEach((v, k) => { if (k !== "P" && k !== "Popup" && k !== "Parent") c.put(k, v); });
+        list.push(doc.addObject(c));
+      });
+      if (list.length) copy.put("Annots", list);
+    }
+    doc.insertPage(-1, doc.addObject(copy));
+    const n = doc.countPages() - 1;
+    const b = doc.loadPage(n).getBounds();
+    return { index: n, w: b[2] - b[0], h: b[3] - b[1] };
+  }
+
+  // Crops a page by margins as seen on screen ([top, right, bottom, left], points): sets its CropBox.
+  // Returns the new size and the page's own CropBox before, so undo can put exactly that back.
+  function cropPage(id, index, m) {
+    const { doc } = entry(id);
+    const page = doc.loadPage(index);
+    const own = page.getObject().get("CropBox");
+    const prev = own.isArray() ? [0, 1, 2, 3].map((i) => own.get(i).asNumber()) : null;
+    const b = page.getBounds();
+    const [top, right, bottom, left] = m.map((x) => Math.max(0, Number(x) || 0));
+    const r = [b[0] + left, b[1] + top, b[2] - right, b[3] - bottom];
+    if (r[2] - r[0] < 18 || r[3] - r[1] < 18) throw new Error("The margins leave nothing of the page.");
+    page.setPageBox("CropBox", r);
+    const nb = doc.loadPage(index).getBounds();
+    return { prev, w: nb[2] - nb[0], h: nb[3] - nb[1] };
+  }
+
+  function setCropBox(id, index, box) {
+    const { doc } = entry(id);
+    const obj = doc.loadPage(index).getObject();
+    if (box) obj.put("CropBox", box); else obj.delete("CropBox");
+    const nb = doc.loadPage(index).getBounds();
+    return { w: nb[2] - nb[0], h: nb[3] - nb[1] };
+  }
+
+  // Empties every form field (or sets it to the default the form itself gives). Returns what each field
+  // held before, so undo can fill them in again: [{ index, i, value }] in the setWidget format.
+  function resetForm(id) {
+    const { doc } = entry(id);
+    const before = [];
+    for (let index = 0; index < doc.countPages(); index++) {
+      const page = doc.loadPage(index);
+      let changed = false;
+      page.getWidgets().forEach((w, i) => {
+        const type = w.getFieldType();
+        if (type === "signature" || type === "button" || w.isReadOnly()) return;
+        const info = widgetInfo(w, i);
+        const dv = w.getObject().getInheritable("DV");
+        const def = dv.isNull() ? "" : dv.isName() ? dv.asName() : dv.isString() ? dv.asString() : "";
+        if (type === "text") {
+          if (info.value === def) return;
+          before.push({ index, i, value: info.value });
+          w.setTextValue(def);
+        } else if (type === "combobox" || type === "listbox") {
+          if (info.value === def) return;
+          before.push({ index, i, value: info.value });
+          w.setChoiceValue(def);
+        } else if (type === "checkbox" || type === "radiobutton") {
+          const wantOn = def && def !== "Off" && def === info.onState;
+          if (info.checked === Boolean(wantOn)) return;
+          before.push({ index, i, value: info.checked });
+          w.toggle();
+        } else return;
+        w.update();
+        changed = true;
+      });
+      if (changed) page.update();
+    }
+    return before;
+  }
+
+  function setWidgets(id, list) {
+    for (const { index, i, value } of list) setWidget(id, index, i, value);
+    return list.length;
+  }
+
   /* ---------- writing content onto pages ---------- */
 
   function copyDict(doc, src) {
@@ -882,12 +977,21 @@ export function createEngine(mupdf, host) {
     else page.applyRedactions(true, 2, 1, 0);
   }
 
+  // Comments carry the moment they were made and last changed; without them other apps show a
+  // nonsense date (Foxit showed 23 March 1698). Objects from before 1.18 have no time: they get "now".
+  function dateComment(annot, o) {
+    const made = new Date(Number.isFinite(o.created) ? o.created : Date.now());
+    annot.setCreationDate(made);
+    annot.setModificationDate(Number.isFinite(o.modified) ? new Date(o.modified) : made);
+  }
+
   function highlight(page, o) {
     const annot = page.createAnnotation(o.style === "underline" ? "Underline" : o.style === "strike" ? "StrikeOut" : "Highlight");
     annot.setQuadPoints(o.quads);
     annot.setColor(o.color || [1, 0.85, 0.1]);
     if (o.opacity != null) annot.setOpacity(o.opacity);
     annot.setAuthor("Anchor PDF");
+    dateComment(annot, o);
     annot.update();
   }
 
@@ -897,6 +1001,7 @@ export function createEngine(mupdf, host) {
     annot.setContents(o.text || "");
     annot.setColor(o.color || [1, 0.85, 0.1]);
     annot.setAuthor(o.author || "Anchor PDF");
+    dateComment(annot, o);
     annot.update();
   }
 
@@ -1791,7 +1896,7 @@ export function createEngine(mupdf, host) {
     open, unlock, openImage, blank, close, info: docInfo,
     render, renderPng, lines, words, slidesData, prepareSignature, signatures, signatureData, rangeDigest, selection, search, text, outline, links, props,
     inspect, findPersonal,
-    widgets, setWidget, rotate,
+    widgets, setWidget, rotate, duplicatePage, cropPage, setCropBox, resetForm, setWidgets,
     registerImage, measure, addTextLayer,
     build, pageImages, toDocx, docxData,
     _docs: docs,

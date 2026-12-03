@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from make_signed import make
+LAYOUT_JS = "localStorage.setItem('anchor-pdf:layout', '%s')" % os.environ.get("LAYOUT", "side")
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "/tmp/anchor-shots"
@@ -33,6 +34,7 @@ files = {n: None for n in ("two.pdf", "pss.pdf", "changed.pdf", "badsig.pdf")}
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     ctx = browser.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True, bypass_csp=os.environ.get("CSP") != "1")
+    ctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
 
     def fresh(name):
         page = ctx.new_page()
@@ -113,6 +115,7 @@ with sync_playwright() as pw:
 
     # ---------- the panel in Dutch
     nlctx = browser.new_context(viewport={"width": 1400, "height": 900}, bypass_csp=True)
+    nlctx.add_init_script(LAYOUT_JS)  # the tool bar on the left, unless LAYOUT=ribbon
     nlctx.add_init_script("localStorage.setItem('anchor-pdf:lang', 'nl')")
     page = nlctx.new_page()
     page.goto(BASE); page.wait_for_selector(".task")
