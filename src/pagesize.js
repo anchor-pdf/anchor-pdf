@@ -42,7 +42,7 @@ export function pageSizeDialog() {
   const toPt = (v) => (inch ? v * 72 : v * MM);
   const num = (v) => h("input", { type: "number", min: inch ? "1" : "25", max: inch ? "200" : "5000", step: inch ? "0.01" : "1", value: String(v), style: { width: "6em" } });
   const cw = num(inch ? 8.5 : 210), ch = num(inch ? 11 : 297);
-  const custom = h("div", { class: "row", hidden: true }, h("label", {}, t("Width"), cw, unit), h("label", {}, t("Height"), ch, unit));
+  const custom = h("div", { class: "row", hidden: true }, h("label", {}, t("Width"), h("span", { class: "ps-unit" }, cw, unit)), h("label", {}, t("Height"), h("span", { class: "ps-unit" }, ch, unit)));
   sel.addEventListener("change", () => { custom.hidden = sel.value !== "custom"; });
   const radio = (name, value, label, checked) => h("label", { class: "check" }, h("input", { type: "radio", name, value, checked: checked || null }), label);
   const from = h("input", { type: "number", min: "1", max: String(n), value: String((state.currentPage || 0) + 1), style: { width: "5em" }, "aria-label": t("From page") });
