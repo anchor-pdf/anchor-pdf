@@ -99,6 +99,35 @@ async function pageObjects(list) {
   return out;
 }
 
+// The page background for the file: pages as indexes of the new document, the colour as RGB.
+export function backgroundSpec(bg, pages) {
+  if (!bg || (!bg.color && !bg.image)) return null;
+  const color = bg.image ? null : hexToRgb(bg.color || "#ffffff");
+  const list = bg.pages === "this" ? pages.map((p, i) => (p.key === bg.key ? i : -1)).filter((i) => i >= 0) : "all";
+  if (Array.isArray(list) && !list.length) return null;
+  return { color, image: bg.image || null, opacity: bg.opacity ?? 1, fit: bg.fit || "contain", pages: list };
+}
+
+// Which attachments the new PDF keeps (the files' own ones not taken out) and which it gets. null: nothing to do.
+export async function attachmentsSpec(pages, doc = state) {
+  const a = doc.settings.attachments;
+  const used = [...new Set(pages.map((p) => p.src))];
+  const own = used.some((src) => doc.sources.get(src)?.attachments);
+  const changed = Boolean(a?.added?.length || a?.removed?.length);
+  if (!own && !changed) return null;
+  // one whole file, unchanged: it is copied as it is and keeps its attachments exactly (an e-invoice's XML too)
+  const src0 = doc.sources.get(used[0]);
+  if (!changed && used.length === 1 && src0 && pages.length === src0.pageCount && pages.every((p, i) => p.index === i)) return null;
+  const keep = [];
+  for (const src of used) {
+    if (!doc.sources.get(src)?.attachments) continue;
+    let list = [];
+    try { list = await call("attachments", [src]); } catch { list = []; }
+    for (const it of list) if (!a?.removed?.includes(`${src}|${it.name}`)) keep.push({ src, name: it.name });
+  }
+  return { keep, add: (a?.added || []).map((x) => ({ name: x.name, mime: x.mime, bytes: x.bytes })) };
+}
+
 // `doc` is the active document (state) or the saved state of another tab.
 export async function buildSpec(opts = {}, pages = state.pages, doc = state) {
   const objects = {};
@@ -125,6 +154,10 @@ export async function buildSpec(opts = {}, pages = state.pages, doc = state) {
     if (s.watermark?.text) spec.watermark = { ...s.watermark, color: hexToRgb(s.watermark.color || "#cc1a1a") };
     if (s.security && (s.security.userPassword || s.security.ownerPassword)) spec.security = { ...s.security };
     if (s.metadata) spec.metadata = s.metadata;
+    const bg = backgroundSpec(s.background, pages);
+    if (bg) spec.background = bg;
+    const att = await attachmentsSpec(pages, doc);
+    if (att) spec.attachments = att;
     // page transitions (full screen reading): one set for the page itself, else the one for every page
     const tr = s.transitions;
     if (tr && (tr.all || Object.keys(tr.pages || {}).length)) {

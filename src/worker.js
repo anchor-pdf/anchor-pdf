@@ -73,6 +73,16 @@ const jobs = {
     return zipSync(files, { level: 0 });
   },
 
+  // Every picture of the document as a file, in one zip (or the picture itself when there is one).
+  imagesZip(src, indexes, base) {
+    const list = engine.extractImages(src, indexes);
+    if (!list.length) return null;
+    if (list.length === 1) return { name: `${base}-${list[0].name}`, bytes: list[0].bytes, count: 1 };
+    const files = {};
+    for (const it of list) files[`${base}-${it.name}`] = it.bytes;
+    return { name: `${base} pictures.zip`, bytes: zipSync(files, { level: 0 }), count: list.length };
+  },
+
   // Word export: rebuilds paragraphs and pictures from the page text.
   docx(src, indexes, id) {
     return buildDocx(engine.docxData(src, indexes, progress(id)));

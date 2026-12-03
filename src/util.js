@@ -348,6 +348,13 @@ const ICONS = {
   clearform: '<path d="M20 20H9l-5-5a2 2 0 0 1 0-2.8l8-8a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L13 19"/><path d="M8 10l6 6"/>',
   chevup: '<path d="M6 15l6-6 6 6"/>',
   play: '<path d="M7 5v14l12-7z"/>',
+  attach: '<path d="M20.5 11.5l-8.6 8.6a5 5 0 01-7.1-7.1l8.6-8.6a3.4 3.4 0 014.8 4.8l-8.6 8.6a1.7 1.7 0 01-2.4-2.4l7.9-7.9"/>',
+  background: '<rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M5 9l6-6M5 15L17 3M6 21L19 8M12 21l7-7"/>',
+  restrict: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3M9.5 15h5"/>',
+  lockmany: '<rect x="3" y="11" width="11" height="9" rx="1.5"/><path d="M5.5 11V8.5a3 3 0 016 0V11M10.5 5.2A3 3 0 0116.5 6v2M17 11h2.5a1.5 1.5 0 011.5 1.5V18a1.5 1.5 0 01-1.5 1.5H17"/>',
+  pictures: '<rect x="3" y="7" width="14" height="12" rx="1.5"/><path d="M7 4h12a2 2 0 012 2v10"/><circle cx="8" cy="11.5" r="1.5"/><path d="M3 17l4-3.5 3 2.5 3-3 4 3.5"/>',
+  replacepages: '<rect x="3" y="4" width="8" height="11" rx="1"/><rect x="13" y="9" width="8" height="11" rx="1"/><path d="M14 4.5h3a2 2 0 012 2V8M17.5 6.5L19 8l1.5-1.5M10 19.5H7a2 2 0 01-2-2V16M6.5 17.5L5 16l-1.5 1.5"/>',
+  newblank: '<path d="M14 3H6a1 1 0 00-1 1v16a1 1 0 001 1h12a1 1 0 001-1V8z"/><path d="M14 3v5h5M12 11v6M9 14h6"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   speaker: '<path d="M4 9.5h4l5-4v13l-5-4H4z"/><path d="M16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/>',
   loupe: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M8 10.5h5M10.5 8v5"/>',
@@ -450,6 +457,12 @@ export async function normalizeImage(bytes, type, forcePng = false) {
 }
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+// Where people use inches and US Letter paper: US English in an American time zone. Everywhere else: cm and A4.
+export function usCustomary() {
+  let tz = "";
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* old browser */ }
+  return /^en-US$/i.test(navigator.language || "") && (/^America\//.test(tz) || tz === "Pacific/Honolulu");
+}
 // "Ctrl+O" as a Mac user sees it: the app listens to Command there.
 export const macKeys = (k) => (isMac ? String(k).replace(/Ctrl\+/g, "⌘").replace(/Shift\+/g, "⇧") : k);
 export const mod = (e) => (isMac ? e.metaKey : e.ctrlKey);

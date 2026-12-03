@@ -3,6 +3,7 @@
 import { t, tn, tp, ts, translatePage, LANGS, chosenLang, setLang } from "./i18n.js";
 import { state, on, emit, history, newKey, setPages, pageByKey, search, setObjects, editObjects } from "./state.js";
 import { call, startWorker } from "./rpc.js";
+import { usCustomary } from "./util.js";
 import { $, $$, h, icon, toast, readFile, kindOf, jpegOrientation, normalizeImage, clamp, clone, uid, mod, baseName, debounce, openDialog, popupMenu, panelId, closePanel, saveFile, isMac } from "./util.js";
 import { initViewer, setZoom, fitZoom, setSpread, setSinglePage, setCoverPage, setReverseView, pairStart, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages, setHideComments, MARK_NAMES, editTextbox, openComment, FIELD_NAMES } from "./viewer.js";
 import { commentsPanel, makeSummary } from "./comments.js";
@@ -31,6 +32,7 @@ import { buildPdf } from "./export.js";
 import { parseEInvoice, invoicePdf, invoiceFileName, attachmentBytes, isXmlFile, EInvoiceError } from "./einvoice.js";
 import { openWriter } from "./writer.js";
 import { importComments, exportComments, mailComments, exportFormData, importFormData, collectAnswers, findFormFields } from "./review.js";
+import { backgroundPanel, restrictPanel, protectManyDialog, attachmentsPanel, exportImages, replacePages } from "./doctools.js";
 import { toggleTextView, closeTextView, textViewOpen, toggleRulers, rulersOn, toggleLoupe, loupeOn, toggleReadAloud, readingAloud, stopReading, transitionsPanel, playTransition, transitionFor } from "./viewtools.js";
 
 const app = $("#app");
@@ -316,6 +318,13 @@ function commandList() {
     { label: state.singlePage ? t("Pages one below the other") : t("One page at a time"), keys: ["single page", "one page", "page by page", "no scrolling"], icon: "singlepage", when: doc, run: () => setSinglePage(!state.singlePage) },
     { label: t("Cover page: the first page alone, then pairs"), keys: ["cover", "book", "two pages", "facing pages", "spread"], icon: "coverpage", when: doc, run: () => { if (!state.spread) setSpread(true); setCoverPage(!state.coverPage); } },
     { label: state.reverseView ? t("Pages in their own order") : t("Reverse view: last page first"), keys: ["reverse view", "backwards", "last page first", "reverse order"], icon: "reverseview", when: doc, run: () => setReverseView(!state.reverseView) },
+    { label: t("Page background: a colour or picture behind the pages"), keys: ["background", "page colour", "page color", "paper colour", "backdrop", "letterhead"], icon: "background", when: doc, run: () => RB_EXTRA.background.run() },
+    { label: t("Restrict editing: printing, copying, changes"), keys: ["permissions", "restrict", "no printing", "no copying", "prevent editing", "owner password", "security"], icon: "restrict", when: doc, run: () => RB_EXTRA.restrict.run() },
+    { label: t("Password on many files"), keys: ["batch encrypt", "encrypt many", "password several files", "protect many", "bulk password"], icon: "lockmany", run: () => RB_EXTRA.protectmany.run() },
+    { label: t("Attachments: files inside the PDF"), keys: ["attachment", "attach file", "embedded file", "portfolio", "add file to pdf"], icon: "attach", when: doc, run: () => RB_EXTRA.attachments.run() },
+    { label: t("Save every picture as a file"), keys: ["export images", "extract images", "save pictures", "get photos out", "images out"], icon: "pictures", when: doc, run: () => exportImages() },
+    { label: t("Replace pages with pages of another file"), keys: ["replace page", "swap page", "substitute page", "new version of a page"], icon: "replacepages", when: doc, run: () => replacePages() },
+    { label: t("New blank PDF"), keys: ["blank", "empty pdf", "new pdf", "new document", "create pdf"], icon: "newblank", run: () => newBlankDocument() },
     { label: t("Page transitions for full screen reading"), keys: ["transition", "presentation", "slide show", "fade", "wipe", "auto advance"], icon: "transitions", when: doc, run: () => RB_EXTRA.transitions.run() },
     { label: state.hideComments ? t("Show comments") : t("Hide comments"), keys: ["hide comments", "show comments", "hide annotations", "clean view"], icon: "eyeoff", when: doc, run: () => setHideComments(!state.hideComments) },
     tool("draw", t("Draw"), ["pen", "freehand", "ink", "pencil", "scribble"]),
@@ -521,6 +530,13 @@ const RB_EXTRA = {
   exportdata: { label: () => t("Export data"), icon: "export", run: () => exportFormData(), enabled: () => hasForm() || fieldCount() > 0 },
   collectdata: { label: () => t("Collect answers"), icon: "table", run: () => collectAnswers(), always: true },
   textview: { label: () => t("Text view"), icon: "textview", run: () => toggleTextView(), on: () => textViewOpen() },
+  background: { label: () => t("Background"), icon: "background", run: () => togglePanel("background", backgroundPanel), on: () => panelId() === "background" },
+  restrict: { label: () => t("Restrict editing"), icon: "restrict", run: () => togglePanel("restrict", restrictPanel), on: () => panelId() === "restrict" },
+  protectmany: { label: () => t("Password on many files"), icon: "lockmany", run: () => togglePanel("protectmany", protectManyDialog), on: () => panelId() === "protectmany", always: true },
+  attachments: { label: () => t("Attachments"), icon: "attach", run: () => togglePanel("attachments", attachmentsPanel), on: () => panelId() === "attachments" },
+  exportimages: { label: () => t("Pictures as files"), icon: "pictures", run: () => exportImages() },
+  replacepages: { label: () => t("Replace pages"), icon: "replacepages", run: () => replacePages() },
+  newblank: { label: () => t("Blank PDF"), icon: "newblank", run: () => newBlankDocument(), always: true },
   readaloud: { label: () => t("Read aloud"), icon: "speaker", run: () => toggleReadAloud(), on: () => readingAloud() },
   loupe: { label: () => t("Loupe"), icon: "loupe", run: () => toggleLoupe(), on: () => loupeOn() },
   rulers: { label: () => t("Rulers"), icon: "ruler", run: () => toggleRulers(), on: () => rulersOn() },
@@ -612,8 +628,8 @@ const RIBBON = () => [
   ]],
   ["edit", t("Edit"), [
     [t("Text"), ["text", "edittext", "whiteout"]],
-    [t("Insert"), ["image", "shapes", "draw", "stamp"]],
-    [t("Pages"), ["numbers", "watermark"]],
+    [t("Insert"), ["image", "shapes", "draw", "stamp", "attachments"]],
+    [t("Pages"), ["numbers", "watermark", "background"]],
     [t("Find"), ["find"]],
   ]],
   ["comment", t("Comment"), [
@@ -635,17 +651,17 @@ const RIBBON = () => [
   ["protect", t("Protect"), [
     [t("Remove"), ["redact", "whiteout"]],
     [t("Check"), ["safe", ".hiddentext", ".hiddeninfo", ".personal"]],
-    [t("Lock"), ["protect"]],
+    [t("Lock"), ["protect", "restrict", "protectmany"]],
   ]],
   ["pages", t("Pages"), [
     [t("Organize"), ["pages", ".rotl", ".rotr", ".duplicate", ".reverse", ".interleave"]],
-    [t("Insert"), [".blankpage", ".addfiles"]],
-    [t("Change"), ["crop", "numbers", "watermark", ".headerfooter", ".bates", ".labels", ".transitions"]],
+    [t("Insert"), [".blankpage", ".addfiles", ".replacepages"]],
+    [t("Change"), ["crop", "numbers", "watermark", ".headerfooter", ".bates", ".labels", ".transitions", ".background"]],
     [t("Split"), [".extractpage", ".split"]],
   ]],
   ["convert", t("Convert"), [
-    [t("Create"), ["write", "imagestopdf", "einvoice"]],
-    [t("Export"), ["convert"]],
+    [t("Create"), ["write", "imagestopdf", "einvoice", "newblank"]],
+    [t("Export"), ["convert", "exportimages"]],
     [t("Improve"), ["ocr", "compress"]],
     [t("Compare"), ["compare"]],
   ]],
@@ -1040,6 +1056,33 @@ function wireFilePicker() {
     if (!files.length) return;
     openFiles(files, { insertAt, newTab });
   });
+}
+
+// A new document with one empty page (A4, or US Letter where people use it), in a tab of its own.
+async function newBlankDocument() {
+  const [w, ht] = usCustomary() ? [612, 792] : [595.28, 841.89];
+  const prevTab = state.pages.length ? beginTab() : null;
+  try {
+    await startWorker();
+    const info = await call("blank", [w, ht]);
+    info.size = 0;
+    state.sources.set(info.id, info);
+    ensureTab();
+    state.fileName = t("Untitled") + ".pdf";
+    state.pages = [{ key: newKey(), src: info.id, index: 0, w, h: ht }];
+    state.fileHandle = null;
+    state.currentPage = 0;
+    state.fit = "width";
+    history.clear();
+    emit("pages");
+    setView("edit");
+    renderDocName();
+    renderSaveButton();
+    toast(t("A new blank PDF. Add text, pictures or pages, then download it."), "ok");
+  } catch (err) {
+    if (prevTab) cancelTab(prevTab);
+    toast(t("Could not make a blank PDF: ") + err.message, "error");
+  }
 }
 
 async function openFiles(fileList, { insertAt = null, handle = null, newTab = false } = {}) {

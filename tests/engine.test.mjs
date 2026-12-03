@@ -504,5 +504,25 @@ check(pngs[0][1] === 0x50, "page to PNG");
   check(all.pages === 3 && all.words >= st.words, "and of the whole document");
 }
 
+// 24. the whole document: a background under the page, attachments in and out, the pictures as files
+{
+  const doc = engine.open(read("sample.pdf"), "sample.pdf");
+  const pages = [0, 1, 2].map((i) => ({ src: doc.id, index: i, key: "b" + i }));
+  const out = await engine.build({ pages, objects: {}, background: { color: [1, 0.9, 0.5], opacity: 1, pages: [1] },
+    attachments: { keep: [], add: [{ name: "figures.csv", mime: "text/csv", bytes: new TextEncoder().encode("a,b\n1,2\n") }] } });
+  const back = engine.open(out.bytes, "b.pdf");
+  const px = (i) => { const r = engine.render(back.id, i, 0.25); return [r.pixels[4 * (r.width * 2 + 2)], r.pixels[4 * (r.width * 2 + 2) + 2]]; };
+  check(px(1)[0] > 240 && px(1)[1] < 150 && px(0)[1] > 240, "a background colour on page 2 only, under the page's own content");
+  check(back.attachments === 1 && engine.attachments(back.id)[0].name === "figures.csv" && new TextDecoder().decode(engine.attachmentData(back.id, "figures.csv")).startsWith("a,b"), "an attached file is saved inside the PDF and read back");
+  const merged = await engine.build({ pages: [{ src: back.id, index: 0, key: "m0" }, { src: doc.id, index: 0, key: "m1" }], objects: {}, attachments: { keep: [{ src: back.id, name: "figures.csv" }], add: [] } });
+  check(engine.open(merged.bytes, "m.pdf").attachments === 1, "kept attachments survive a merge with another file");
+  const none = await engine.build({ pages: [{ src: back.id, index: 0, key: "n0" }], objects: {}, attachments: { keep: [], add: [] } });
+  check(engine.open(none.bytes, "n.pdf").attachments === 0, "and are gone when taken out");
+  const photo = engine.open(read("photo.pdf"), "photo.pdf");
+  const imgs = engine.extractImages(photo.id);
+  check(imgs.length === 1 && imgs[0].name.endsWith(".jpg") && imgs[0].bytes[0] === 0xff && imgs[0].bytes[1] === 0xd8, "a JPEG photo comes out as its own JPEG bytes");
+  check(engine.extractImages(doc.id).length === 1 && engine.extractImages(engine.open(read("nav.pdf"), "nav.pdf").id).length === 0, "each picture once, and none in a text-only PDF");
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
 process.exit(failures ? 1 : 0);

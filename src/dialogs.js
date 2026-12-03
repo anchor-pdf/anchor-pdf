@@ -10,7 +10,7 @@ import { startPlacing, scrollToPage } from "./viewer.js";
 import { compactRanges, selectedKeys } from "./organize.js";
 import { SLOTS, batesNumber, labelFor, dateText } from "./numbering.js";
 
-export const APP_VERSION = "1.20.0";
+export const APP_VERSION = "1.21.0";
 // where people without a GitHub account can write (help, support, privacy questions)
 export const SUPPORT_EMAIL = "support@fairdocks.com";
 export const SOURCE_URL = "https://github.com/anchor-pdf/anchor-pdf";
@@ -61,7 +61,7 @@ function countTypes() {
   const c = { redact: 0, notes: 0 };
   for (const list of Object.values(state.objects)) for (const o of list || []) {
     if (o.type === "redact") c.redact++;
-    if (o.type === "highlight" || o.type === "note") c.notes++;
+    if (["highlight", "note", "caret", "textbox", "cloud"].includes(o.type)) c.notes++;
   }
   return c;
 }
@@ -77,15 +77,18 @@ export function downloadDialog(pages = state.pages, presetName = null) {
   const edits = totalObjects();
   if (edits) bits.push(tn(edits, "{n} change", "{n} changes"));
   if (state.settings.pageNumbers) bits.push(t("page numbers"));
-  if (state.settings.watermark?.text) bits.push("watermark");
-  if (state.settings.security) bits.push("password");
+  if (state.settings.watermark?.text) bits.push(t("watermark"));
+  if (state.settings.background) bits.push(t("background"));
+  if (state.settings.security?.userPassword) bits.push(t("password"));
+  if (state.settings.security?.restrict) bits.push(t("limits on editing"));
+  const ownComments = pages.some((p) => state.sources.get(p.src)?.hasComments);
   const body = h("div", { class: "options" },
     handle ? h("div", { class: "note-box" }, icon("check", 16), " ", ...tp("Save writes into {name} itself. For a separate copy, use Save as or Download a copy.", { name: h("strong", {}, handle.name) })) : null,
     h("label", { class: "row" }, h("span", { class: "muted" }, handle ? t("Name for a copy") : t("File name")), h("input", { type: "text", id: "dlName", value: name, style: { flex: "1" } })),
     h("p", { class: "muted" }, bits.join(" · ")),
     c.redact ? h("div", { class: "warn-box" }, tn(c.redact, "{n} redaction: the text and pictures under the black box will be removed from the file for good. Keep your original if you may need them.", "{n} redactions: the text and pictures under the black boxes will be removed from the file for good. Keep your original if you may need them.")) : null,
     hasForm ? checkbox("dlFlatForms", t("Lock the form"), false, t("Turns filled-in fields into normal page content, so they can no longer be changed.")) : null,
-    c.notes ? checkbox("dlFlatNotes", t("Merge highlights and comments into the page"), false, t("Other apps will no longer list them as comments.")) : null,
+    c.notes || ownComments ? checkbox("dlFlatNotes", t("Merge highlights and comments into the page"), false, t("Other apps will no longer list them as comments.")) : null,
     h("div", { class: "options", role: "radiogroup", "aria-label": t("File size") },
       radio("dlSize", "normal", t("Best quality"), t("Keeps every picture as it is."), true),
       radio("dlSize", "medium", t("Smaller file"), t("Large photos are saved at up to 2000 pixels. Fine for screens and printing."), false),
@@ -662,7 +665,7 @@ export function protectDialog() {
   const p2 = h("input", { type: "password", autocomplete: "new-password", "aria-label": t("Repeat the password"), style: { width: "100%" } });
   const show = h("label", { class: "check" }, h("input", { type: "checkbox", onchange: (e) => { p1.type = p2.type = e.target.checked ? "text" : "password"; } }), t("Show password"));
   const body = h("div", { class: "options" },
-    cur ? h("div", { class: "note-box" }, icon("lock", 16), cur.fromSource ? t(" This file came with a password, and the downloaded copy keeps it.") : t(" The downloaded file will be locked with a password.")) : null,
+    cur?.userPassword ? h("div", { class: "note-box" }, icon("lock", 16), cur.fromSource ? t(" This file came with a password, and the downloaded copy keeps it.") : t(" The downloaded file will be locked with a password.")) : null,
     h("p", {}, t("Anyone who opens the downloaded PDF will need this password. It is encrypted with AES-256, the strongest PDF encryption.")),
     h("div", { class: "warn-box" }, t("There is no way to recover a forgotten password, not even for us. Store it somewhere safe.")),
     h("label", { class: "row" }, h("span", { class: "muted" }, t("Password")), p1),
@@ -670,20 +673,25 @@ export function protectDialog() {
     show);
   const { close } = openDialog({
     panel: "protect",
-    title: cur ? t("Password protection") : t("Protect with a password"),
+    title: cur?.userPassword ? t("Password protection") : t("Protect with a password"),
     body,
     actions: [
-      cur ? h("button", { type: "button", class: "ghost danger", onclick: () => { state.settings.security = null; state.dirty = true; emit("settings-changed"); close(); toast(t("The downloaded file will have no password.")); } }, icon("unlock", 18), t("Remove password")) : null,
+      cur?.userPassword ? h("button", { type: "button", class: "ghost danger", onclick: () => {
+        // limits on editing stay when only the password to open goes
+        state.settings.security = cur.restrict ? { ownerPassword: cur.ownerPassword, permissions: cur.permissions, restrict: cur.restrict } : null;
+        state.dirty = true; emit("settings-changed"); close(); toast(t("The downloaded file will have no password."));
+      } }, icon("unlock", 18), t("Remove password")) : null,
       h("button", { type: "button", class: "ghost", onclick: () => close() }, t("Cancel")),
       h("button", { type: "button", class: "primary", onclick: () => {
         if (p1.value.length < 4) return toast(t("Use at least 4 characters (12 or more is much safer)."));
         if (p1.value !== p2.value) return toast(t("The two passwords are not the same."));
-        state.settings.security = { userPassword: p1.value, ownerPassword: p1.value };
+        if (cur?.restrict && p1.value === cur.ownerPassword) return toast(t("Use another password than the one that changes the limits, or the limits do not hold."));
+        state.settings.security = cur?.restrict ? { userPassword: p1.value, ownerPassword: cur.ownerPassword, permissions: cur.permissions, restrict: cur.restrict } : { userPassword: p1.value, ownerPassword: p1.value };
         state.dirty = true;
         emit("settings-changed");
         close();
         toast(t("Password set. It is applied when you download."), "ok");
-      } }, icon("lock", 18), cur ? t("Change password") : t("Set password")),
+      } }, icon("lock", 18), cur?.userPassword ? t("Change password") : t("Set password")),
     ].filter(Boolean),
   });
   setTimeout(() => p1.focus(), 30);

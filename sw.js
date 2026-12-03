@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Offline support: keeps the app's own files in the browser's cache. It never sees your PDFs.
-const VERSION = "anchor-pdf-1.20.0";
+const VERSION = "anchor-pdf-1.21.0";
 // The PDF and OCR engines and the fonts (everything in vendor/ and fonts/) change far less often than the app.
 // They live in a cache of their own, named after a fingerprint of those files, so an app update does not
 // download them again. tests/offline.py checks that the fingerprint matches the files.
@@ -8,7 +8,7 @@ const ASSETS = "anchor-pdf-assets-cc39ff15a3ee";
 const CORE = [
   "./", "index.html", "manifest.webmanifest", "icons/icon-16.png", "icons/icon-32.png", "icons/icon-192.png",
   "src/app.css", "src/theme.js", "src/main.js", "src/state.js", "src/util.js", "src/rpc.js", "src/fonts.js", "src/viewer.js",
-  "src/organize.js", "src/sidebar.js", "src/pagetools.js", "src/fill.js", "src/geom.js", "src/comments.js", "src/numbering.js", "src/formfields.js", "src/xfdf.js", "src/formscan.js", "src/review.js", "src/viewtools.js", "src/print.js", "src/recent.js", "src/compare.js", "src/diff.js", "src/xlsx.js", "src/pptx.js", "src/esign.js", "src/safe.js", "src/commands.js", "src/palette.js", "src/sigcheck.js",
+  "src/organize.js", "src/sidebar.js", "src/pagetools.js", "src/fill.js", "src/geom.js", "src/comments.js", "src/numbering.js", "src/formfields.js", "src/xfdf.js", "src/formscan.js", "src/review.js", "src/viewtools.js", "src/doctools.js", "src/print.js", "src/recent.js", "src/compare.js", "src/diff.js", "src/xlsx.js", "src/pptx.js", "src/esign.js", "src/safe.js", "src/commands.js", "src/palette.js", "src/sigcheck.js",
   "src/einvoice.js",
   "src/typst.js",
   "src/writer.js", "src/i18n.js", "src/locales/nl.js", "src/locales/fr.js", "src/locales/de.js", "src/locales/tr.js", "src/locales/ro.js", "src/locales/es.js", "src/locales/it.js", "src/locales/pl.js", "src/locales/pt.js", "src/pades.js", "src/asn1.js", "src/dialogs.js", "src/export.js", "src/ocr.js", "src/docx.js", "src/engine.js", "src/worker.js",

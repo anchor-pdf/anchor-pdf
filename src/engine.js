@@ -69,20 +69,25 @@ export function createEngine(mupdf, host) {
     const { doc, name } = entry(id);
     const n = doc.countPages();
     const pages = [];
-    let hasForm = false;
+    let hasForm = false, hasComments = false;
     for (let i = 0; i < n; i++) {
       const p = doc.loadPage(i);
       const b = p.getBounds();
       // signature fields are not something to fill in
       if (!hasForm && p.getWidgets().some((w) => w.getFieldType() !== "signature")) hasForm = true;
+      if (!hasComments) { try { hasComments = p.getAnnotations().some((a) => !NOT_COMMENTS.has(a.getType())); } catch { /* no annotations */ } }
       pages.push({ w: b[2] - b[0], h: b[3] - b[1] });
     }
+    let attachments = 0;
+    try { attachments = Object.keys(doc.getEmbeddedFiles()).length; } catch { /* none */ }
     return {
       id,
       name,
       pageCount: n,
       pages,
       hasForm,
+      hasComments,
+      attachments,
       title: doc.getMetaData("info:Title") || "",
       author: doc.getMetaData("info:Author") || "",
       encrypted: (doc.getMetaData("encryption") || "None") !== "None",
@@ -949,7 +954,7 @@ export function createEngine(mupdf, host) {
 
   // Appends a Form XObject to the end of a page's content, wrapped so the
   // original drawing state cannot leak into it.
-  function appendForm(doc, page, form) {
+  function appendForm(doc, page, form, under = false) {
     const pageObj = page.getObject();
     const direct = pageObj.get("Resources");
     const res = direct.isNull() || direct.isIndirect() ? copyDict(doc, pageObj.getInheritable("Resources")) : direct;
@@ -961,10 +966,10 @@ export function createEngine(mupdf, host) {
     pageObj.put("Resources", res);
     const contents = pageObj.get("Contents");
     const arr = doc.newArray();
-    arr.push(doc.addStream("q\n", {}));
+    arr.push(doc.addStream(under ? `q /${name} Do Q\nq\n` : "q\n", {}));
     if (contents.isArray()) contents.forEach((v) => arr.push(v));
     else if (!contents.isNull()) arr.push(contents);
-    arr.push(doc.addStream(`\nQ q /${name} Do Q\n`, {}));
+    arr.push(doc.addStream(under ? "\nQ\n" : `\nQ q /${name} Do Q\n`, {}));
     pageObj.put("Contents", arr);
   }
 
@@ -1003,7 +1008,8 @@ export function createEngine(mupdf, host) {
         res.XObject[n] = ref;
         return n;
       },
-      finish() {
+      // under: drawn before the page's own content (a background), not on top of it
+      finish({ under = false } = {}) {
         if (ops.length === 1) return false;
         const resources = {};
         for (const k of Object.keys(res)) if (Object.keys(res[k]).length) resources[k] = res[k];
@@ -1014,7 +1020,7 @@ export function createEngine(mupdf, host) {
           BBox: [ub[0], ub[1], ub[2], ub[3]],
           Resources: resources,
         });
-        appendForm(doc, page, form);
+        appendForm(doc, page, form, under);
         return true;
       },
     };
@@ -2157,6 +2163,138 @@ export function createEngine(mupdf, host) {
     }
   }
 
+  /* ---------- page background ---------- */
+
+  // spec: { color: [r, g, b] | null, image: registered image id | null, opacity, fit: "contain" | "cover", pages: "all" | [indexes] }
+  async function stampBackground(doc, spec) {
+    const total = doc.countPages();
+    const list = Array.isArray(spec.pages) ? spec.pages.filter((i) => i >= 0 && i < total) : [...Array(total).keys()];
+    let imgRef = null, iw = 0, ih = 0;
+    if (spec.image) {
+      const bytes = images.get(spec.image);
+      if (!bytes) throw new Error("Image data missing");
+      const img = new mupdf.Image(bytes);
+      iw = img.getWidth(); ih = img.getHeight();
+      imgRef = doc.addImage(img);
+    }
+    for (const i of list) {
+      const page = doc.loadPage(i);
+      const b = page.getBounds();
+      const W = b[2] - b[0], H = b[3] - b[1];
+      const cb = contentBuilder(doc, page);
+      const ops = cb.ops;
+      ops.push("q");
+      if (spec.opacity != null && spec.opacity < 1) ops.push(`/${cb.gs(spec.opacity)} gs`);
+      if (imgRef) {
+        // the picture fits inside the page (contain) or covers all of it (cover), centred
+        const s = spec.fit === "cover" ? Math.max(W / iw, H / ih) : Math.min(W / iw, H / ih);
+        const dw = iw * s, dh = ih * s, x = (W - dw) / 2, y = (H - dh) / 2;
+        if (spec.fit === "cover") ops.push(`0 0 ${num(W)} ${num(H)} re W n`);
+        const n = cb.image(imgRef);
+        ops.push(`${mat([dw, 0, 0, -dh, x, y + dh])} cm /${n} Do`);
+      } else if (spec.color) {
+        ops.push(`${rgb(spec.color)} rg 0 0 ${num(W)} ${num(H)} re f`);
+      }
+      ops.push("Q");
+      cb.finish({ under: true });
+    }
+  }
+
+  /* ---------- attachments (files inside the PDF) ---------- */
+
+  function attachmentList(doc) {
+    let efs = {};
+    try { efs = doc.getEmbeddedFiles(); } catch { return []; }
+    const out = [];
+    for (const [name, ref] of Object.entries(efs)) {
+      let size = 0, mime = "", modified = null;
+      try { size = doc.getEmbeddedFileContents(ref)?.getLength() || 0; } catch { /* unreadable */ }
+      try { const p = doc.getFilespecParams(ref); mime = p.mimetype || ""; modified = p.modificationDate?.getTime() || null; } catch { /* no details */ }
+      out.push({ name, size, mime, modified });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  const attachments = (id) => attachmentList(entry(id).doc);
+
+  function attachmentData(id, name) {
+    const { doc } = entry(id);
+    const ref = doc.getEmbeddedFiles()[name];
+    if (!ref) throw new Error("No attachment named " + name);
+    return new Uint8Array(doc.getEmbeddedFileContents(ref).asUint8Array());
+  }
+
+  // spec: { keep: [{ src, name }], add: [{ name, mime, bytes }] }: the files the new PDF carries, nothing else
+  function setAttachments(doc, spec) {
+    const efs = {};
+    const unique = (name) => {
+      if (!(name in efs)) return name;
+      const dot = name.lastIndexOf(".");
+      const stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : "";
+      for (let k = 2; ; k++) if (!(`${stem} (${k})${ext}` in efs)) return `${stem} (${k})${ext}`;
+    };
+    for (const { src, name } of spec.keep || []) {
+      const from = docs.get(src)?.doc;
+      const ref = from && from.getEmbeddedFiles?.()[name];
+      if (!ref) continue;
+      efs[unique(name)] = from === doc ? ref : doc.graftObject(ref);
+    }
+    const now = new Date();
+    for (const a of spec.add || []) {
+      const fs = doc.addEmbeddedFile(a.name, a.mime || "application/octet-stream", a.bytes, now, now);
+      efs[unique(a.name)] = fs;
+    }
+    if (Object.keys(efs).length) doc._rewriteEmbeddedFiles(efs);
+    else {
+      const names = doc.getTrailer().get("Root").get("Names");
+      if (names.isDictionary()) names.delete("EmbeddedFiles");
+    }
+  }
+
+  /* ---------- the pictures in a document, as files ---------- */
+
+  // Every picture once (also those inside forms on the page), in its own format where possible:
+  // JPEG photos keep their original bytes; other pictures become PNG. Tiny ones (lines, dots) are left out.
+  function extractImages(id, indexes) {
+    const { doc } = entry(id);
+    const list = indexes || [...Array(doc.countPages()).keys()];
+    const seen = new Set();
+    const out = [];
+    const walk = (res, pageNo, depth) => {
+      if (!res?.isDictionary?.() || depth > 6) return;
+      const xo = res.get("XObject");
+      if (!xo.isDictionary()) return;
+      xo.forEach((obj) => {
+        const key = obj.isIndirect() ? obj.asIndirect() : null;
+        if (key != null) { if (seen.has(key)) return; seen.add(key); }
+        const sub = nameOf(obj.get("Subtype"));
+        if (sub === "Form") { walk(obj.get("Resources"), pageNo, depth + 1); return; }
+        if (sub !== "Image") return;
+        const w = obj.get("Width").asNumber?.() || 0, h = obj.get("Height").asNumber?.() || 0;
+        if (w < 16 || h < 16 || obj.get("ImageMask").isBoolean?.() && obj.get("ImageMask").asBoolean()) return;
+        const n = out.length + 1;
+        try {
+          const f = obj.get("Filter");
+          const dct = (f.isName() && f.asName() === "DCTDecode") || (f.isArray() && f.length === 1 && nameOf(f.get(0)) === "DCTDecode");
+          const csObj = obj.get("ColorSpace");
+          let cs = nameOf(csObj);
+          if (csObj.isArray() && nameOf(csObj.get(0)) === "ICCBased") { const nc = csObj.get(1).get("N").asNumber(); cs = nc === 3 ? "DeviceRGB" : nc === 1 ? "DeviceGray" : ""; }
+          if (dct && (cs === "DeviceRGB" || cs === "DeviceGray") && obj.get("SMask").isNull()) {
+            out.push({ name: `page-${pageNo}-picture-${n}.jpg`, bytes: new Uint8Array(obj.readRawStream().asUint8Array()) });
+            return;
+          }
+          const pix = doc.loadImage(obj).toPixmap();
+          const rgb = pix.getColorSpace()?.isRGB?.() || pix.getColorSpace()?.isGray?.() ? pix : pix.convertToColorSpace(mupdf.ColorSpace.DeviceRGB, true);
+          out.push({ name: `page-${pageNo}-picture-${n}.png`, bytes: new Uint8Array(rgb.asPNG()) });
+        } catch { /* a picture MuPDF cannot decode */ }
+      });
+    };
+    for (const i of list) {
+      const pageObj = doc.findPage(i);
+      walk(pageObj.getInheritable("Resources"), i + 1, 0);
+    }
+    return out;
+  }
+
   /* ---------- OCR text layer ---------- */
 
   // words: [{ text, x0, y0, x1, y1, baseline? }] in pixels of an image `imgW` x `imgH` of the page.
@@ -2910,6 +3048,7 @@ export function createEngine(mupdf, host) {
       const objs = spec.objects?.[spec.pages[i].key];
       if (objs && objs.length) await applyObjects(out, i, objs, ctx);
     }
+    if (spec.background && (spec.background.color || spec.background.image)) await stampBackground(out, spec.background);
     if (spec.watermark?.text) await stampWatermark(out, spec.watermark);
     if (spec.pageNumbers) await stampPageNumbers(out, spec.pageNumbers);
     if (spec.pageLabels) setPageLabels(out, spec.pageLabels);
@@ -2922,6 +3061,7 @@ export function createEngine(mupdf, host) {
       mupdf.emptyStore?.();
       return res;
     }
+    if (spec.attachments) setAttachments(out, spec.attachments);
     if (spec.clean) await cleanDoc(out, spec.clean);
     if (spec.flatten?.forms || spec.flatten?.annots) out.bake(Boolean(spec.flatten.annots), Boolean(spec.flatten.forms));
     if (spec.metadata && !spec.clean?.metadata) {
@@ -3047,6 +3187,7 @@ export function createEngine(mupdf, host) {
     render, renderPng, lines, words, slidesData, prepareSignature, signatures, signatureData, rangeDigest, selection, search, text, outline, links, props,
     annots, markedText, caretAt, commentSummary, pageLabels,
     addAnnots, removeAnnots, importFdf, mergeComments, fieldValues, fillFields, detectFields, textStats, transitions,
+    attachments, attachmentData, extractImages,
     inspect, findPersonal,
     widgets, setWidget, rotate, duplicatePage, cropPage, setCropBox, resetForm, setWidgets,
     registerImage, measure, addTextLayer,

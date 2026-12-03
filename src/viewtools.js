@@ -5,7 +5,7 @@
 import { t, tn, lang } from "./i18n.js";
 import { state, on, emit } from "./state.js";
 import { call } from "./rpc.js";
-import { $, h, icon, toast, openPanel, popupMenu, clamp, throttle } from "./util.js";
+import { $, h, icon, toast, openPanel, popupMenu, clamp, throttle, usCustomary } from "./util.js";
 import { pageAt, scrollToPage, addPainter, viewOf, nightPages } from "./viewer.js";
 
 const dpr = () => window.devicePixelRatio || 1;
@@ -135,13 +135,7 @@ async function fillPage(sec, urls) {
 
 let rulers = null; // { top, left, corner, off }
 const UNITS = { cm: 72 / 2.54, in: 72 };
-// inches where people measure in inches (US English in an American time zone), centimetres everywhere else
-const inchCountry = () => {
-  let tz = "";
-  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* old browser */ }
-  return /^en-US$/i.test(navigator.language || "") && (/^America\//.test(tz) || tz === "Pacific/Honolulu");
-};
-let unit = load("anchor-pdf:ruler-unit") || (inchCountry() ? "in" : "cm");
+let unit = load("anchor-pdf:ruler-unit") || (usCustomary() ? "in" : "cm");
 export const rulersOn = () => Boolean(rulers);
 export const guides = () => (state.settings.guides ||= []);
 
