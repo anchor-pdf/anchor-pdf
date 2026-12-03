@@ -6,7 +6,7 @@ const VERSION = "anchor-pdf-1.18.0";
 // download them again. tests/offline.py checks that the fingerprint matches the files.
 const ASSETS = "anchor-pdf-assets-cc39ff15a3ee";
 const CORE = [
-  "./", "index.html", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png",
+  "./", "index.html", "manifest.webmanifest", "icons/icon-16.png", "icons/icon-32.png", "icons/icon-192.png",
   "src/app.css", "src/theme.js", "src/main.js", "src/state.js", "src/util.js", "src/rpc.js", "src/fonts.js", "src/viewer.js",
   "src/organize.js", "src/sidebar.js", "src/pagetools.js", "src/fill.js", "src/print.js", "src/recent.js", "src/compare.js", "src/diff.js", "src/xlsx.js", "src/pptx.js", "src/esign.js", "src/safe.js", "src/commands.js", "src/palette.js", "src/sigcheck.js",
   "src/einvoice.js",
