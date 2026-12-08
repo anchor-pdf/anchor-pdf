@@ -4,17 +4,11 @@
 // Nothing here talks to the network: files only ever come from, and go back to, the user.
 import { cloudSegments, caretBox } from "./geom.js";
 import { findFields, rasterShapes } from "./formscan.js";
+import { FONT_TABLE } from "./fontfiles.js";
 
-export const FONT_FILES = {
-  sans: "LiberationSans-Regular.ttf",
-  "sans-bold": "LiberationSans-Bold.ttf",
-  serif: "LiberationSerif-Regular.ttf",
-  "serif-bold": "LiberationSerif-Bold.ttf",
-  mono: "LiberationMono-Regular.ttf",
-  "script-1": "DancingScript-Medium.ttf",
-  "script-2": "GreatVibes-Regular.ttf",
-  "script-3": "Caveat-Medium.ttf",
-};
+// font key -> file in fonts/ (the list is shared with the page, see fontfiles.js)
+export const FONT_FILES = Object.fromEntries(Object.entries(FONT_TABLE).map(([k, v]) => [k, v.file]));
+const SLANT = 0.25; // italic for a family without an italic cut: the letters leaned 14 degrees, as browsers do
 
 const PRODUCER = "Anchor PDF (open source, AGPL-3.0)";
 
@@ -191,6 +185,7 @@ export function createEngine(mupdf, host) {
 
   function close(id) {
     const e = docs.get(id);
+    fontRegs.delete(id);
     if (e) {
       docs.delete(id);
       try { e.doc.destroy?.(); } catch { /* already gone */ }
@@ -513,12 +508,232 @@ export function createEngine(mupdf, host) {
     return pts;
   }
 
+  /* ---------- the document's own fonts, for edited text ---------- */
+  // Per document: the fonts its pages draw visible text with, and the glyph each character is drawn with.
+  // A TrueType font embedded in the file can be written with again, so an edited line keeps the document's
+  // exact letters. A subset holds only the letters the document uses, so the font is used only when it has
+  // every letter of the new text; spaces it has no glyph for become gaps of the document's own word spacing.
+  const fontRegs = new Map(); // doc id -> { recs: [...], byFont: Map(font pointer -> rec), scanned: Set(page), all }
+
+  function fontReg(id) {
+    let r = fontRegs.get(id);
+    if (!r) fontRegs.set(id, (r = { recs: [], byFont: new Map(), scanned: new Set(), all: false }));
+    return r;
+  }
+
+  // BaseFont name -> { kind: "truetype" | "cff" | "type1" | "type3" | null (not embedded), flags }, for the
+  // fonts in a page's resources and in the forms (XObjects) it draws.
+  function pageFontFacts(page) {
+    const facts = new Map();
+    const seen = new Set();
+    const put = (name, fact) => { if (name && !facts.has(name)) facts.set(name, fact); };
+    const walk = (res, depth) => {
+      if (!res || res.isNull() || !res.isDictionary() || depth > 4) return;
+      const fonts = res.get("Font");
+      if (fonts.isDictionary()) fonts.forEach((f) => {
+        if (!f.isDictionary()) return;
+        const k = f.isIndirect() ? f.asIndirect() : 0;
+        if (k) { if (seen.has("f" + k)) return; seen.add("f" + k); }
+        const sub = nameOf(f.get("Subtype"));
+        let desc = f.get("FontDescriptor"), inner = "";
+        if (sub === "Type0") {
+          const d = f.get("DescendantFonts");
+          const d0 = d.isArray() && d.length ? d.get(0) : null;
+          if (d0 && d0.isDictionary()) { desc = d0.get("FontDescriptor"); inner = nameOf(d0.get("BaseFont")); }
+        }
+        let kind = sub === "Type3" ? "type3" : null, flags = 0;
+        if (desc.isDictionary()) {
+          if (!desc.get("FontFile2").isNull()) kind = "truetype";
+          else if (!desc.get("FontFile3").isNull()) kind = "cff";
+          else if (!desc.get("FontFile").isNull()) kind = "type1";
+          const fl = desc.get("Flags");
+          if (fl.isNumber()) flags = fl.asNumber() | 0;
+        }
+        const fact = { kind, flags, described: desc.isDictionary() };
+        put(nameOf(f.get("BaseFont")), fact);
+        put(inner, fact);
+      });
+      const xo = res.get("XObject");
+      if (xo.isDictionary()) xo.forEach((x) => {
+        const k = x.isIndirect() ? x.asIndirect() : 0;
+        if (!k || seen.has("x" + k)) return;
+        seen.add("x" + k);
+        if (x.isStream() && nameOf(x.get("Subtype")) === "Form") walk(x.get("Resources"), depth + 1);
+      });
+    };
+    try { walk(page.getObject().getInheritable("Resources"), 0); } catch { /* a broken page: no fonts to reuse */ }
+    return facts;
+  }
+
+  // Runs a page once: the fonts of its visible text go into the document's font list (first time only),
+  // and the places of invisible text (an OCR layer) come back as x0, y0, x1, y1, ... as in invisibleGlyphs.
+  function scanPage(id, index, page) {
+    const reg = fontReg(id);
+    const fresh = !reg.scanned.has(index);
+    reg.scanned.add(index);
+    const facts = fresh ? pageFontFacts(page) : null;
+    const pts = [];
+    const visible = (text) => {
+      if (!fresh) return;
+      let prev = null;
+      text.walk({
+        showGlyph(f, trm, gid, ucs) {
+          let rec = reg.byFont.get(f.pointer);
+          if (!rec) {
+            const fact = facts.get(f.getName()) || null;
+            rec = { id: reg.recs.length, font: f, name: f.getName(), kind: fact ? fact.kind : null, flags: fact ? fact.flags : 0, described: Boolean(fact?.described), glyph: new Map(), lig: new Set(), gaps: [] };
+            reg.recs.push(rec);
+            reg.byFont.set(f.pointer, rec);
+          }
+          if (gid < 0) { // more letters of the glyph before: a ligature, never used for a single letter
+            if (prev && prev.rec === rec) { rec.lig.add(prev.gid); if (rec.glyph.get(prev.ucs) === prev.gid) rec.glyph.delete(prev.ucs); }
+            return;
+          }
+          if (ucs > 0 && !rec.lig.has(gid) && !rec.glyph.has(ucs)) rec.glyph.set(ucs, gid);
+          // the gap between words, for fonts whose text draws no space glyph
+          if (prev && prev.rec === rec && ucs !== 32 && prev.ucs !== 32 && rec.gaps.length < 200 && trm[0] > 0 && Math.abs(trm[5] - prev.y) < 0.01 * trm[0]) {
+            const gap = (trm[4] - prev.x) / trm[0] - rec.font.advanceGlyph(prev.gid, 0);
+            if (gap > 0.12 && gap < 1.5) rec.gaps.push(gap);
+          }
+          prev = { rec, gid, ucs, x: trm[4], y: trm[5] };
+        },
+      });
+    };
+    const dev = new mupdf.Device({
+      fillText(text) { visible(text); },
+      strokeText(text) { visible(text); },
+      clipText(text) { visible(text); },
+      ignoreText(text, ctm) {
+        text.walk({
+          showGlyph(f, trm) { pts.push(trm[4] * ctm[0] + trm[5] * ctm[2] + ctm[4], trm[4] * ctm[1] + trm[5] * ctm[3] + ctm[5]); },
+        });
+      },
+    });
+    try { page.run(dev, mupdf.Matrix.identity); } catch { /* a broken page: what was read so far counts */ } finally { dev.close(); }
+    return pts;
+  }
+
+  // How to write lines of text with a font of a document: per line, glyph ids, and gaps (in em) for spaces
+  // the font has no glyph for. The other pages are read when a letter was not seen on the pages read so far.
+  // { missing: "xy" } when the font lacks letters; null when the font cannot be written with.
+  function ownPlan(id, fid, name, lines) {
+    const reg = fontRegs.get(id);
+    const rec = reg && docs.has(id) ? reg.recs[fid] : null;
+    if (!rec || rec.kind !== "truetype" || rec.broken || (name && rec.name !== name)) return null;
+    const lack = () => {
+      const miss = new Set();
+      for (const l of lines) for (const ch of l.replace(/\t/g, "    ")) {
+        const cp = ch.codePointAt(0);
+        if (cp > 32 && cp !== 160 && !rec.glyph.has(cp)) miss.add(ch);
+      }
+      return miss;
+    };
+    let miss = lack();
+    if (miss.size && !reg.all) {
+      const doc = entry(id).doc;
+      const n = Math.min(doc.countPages(), 3000);
+      for (let i = 0; i < n; i++) if (!reg.scanned.has(i)) { try { scanPage(id, i, doc.loadPage(i)); } catch { /* skip a broken page */ } }
+      reg.all = true;
+      miss = lack();
+    }
+    if (miss.size) return { missing: [...miss].join("") };
+    const space = rec.glyph.has(32) ? rec.glyph.get(32) : null;
+    const gaps = rec.gaps.slice().sort((a, b) => a - b);
+    const gap = gaps.length ? gaps[gaps.length >> 1] : 0.25;
+    return {
+      rec,
+      lines: lines.map((l) => {
+        const items = [];
+        for (const ch of l.replace(/\t/g, "    ")) {
+          const cp = ch.codePointAt(0);
+          if (cp < 32) continue;
+          if ((cp === 32 || cp === 160) && !rec.glyph.has(cp)) items.push(space != null ? { gid: space, ucs: 32 } : { gap });
+          else items.push({ gid: rec.glyph.get(cp), ucs: cp });
+        }
+        return items;
+      }),
+    };
+  }
+
+  // A ToUnicode map for a document font written again: the font's own table can be missing or wrong in a
+  // subset, and then copying or searching the edited words would give other letters than the ones you see.
+  function toUnicodeCMap(rec) {
+    const pairs = [];
+    const done = new Set();
+    for (const [ucs, gid] of rec.glyph) {
+      if (done.has(gid)) continue;
+      done.add(gid);
+      const u = String.fromCodePoint(ucs);
+      let h = "";
+      for (let i = 0; i < u.length; i++) h += u.charCodeAt(i).toString(16).padStart(4, "0");
+      pairs.push(`<${gid.toString(16).padStart(4, "0")}> <${h}>`);
+    }
+    const out = ["/CIDInit /ProcSet findresource begin", "12 dict begin", "begincmap",
+      "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def", "/CMapName /Adobe-Identity-UCS def", "/CMapType 2 def",
+      "1 begincodespacerange", "<0000> <FFFF>", "endcodespacerange"];
+    for (let i = 0; i < pairs.length; i += 100) {
+      const part = pairs.slice(i, i + 100);
+      out.push(`${part.length} beginbfchar`, ...part, "endbfchar");
+    }
+    out.push("endcmap", "CMapName currentdict /CMap defineresource pop", "end", "end");
+    return out.join("\n");
+  }
+
+  const ownRefs = new WeakMap(); // output doc -> Map(rec -> font ref)
+  function ownRef(doc, rec) {
+    let m = ownRefs.get(doc);
+    if (!m) ownRefs.set(doc, (m = new Map()));
+    if (!m.has(rec)) {
+      let ref = null;
+      try {
+        ref = doc.addFont(rec.font);
+        ref.put("ToUnicode", doc.addStream(toUnicodeCMap(rec), {}));
+      } catch (err) {
+        rec.broken = true;
+        host.warn?.("A font of the document could not be written again: " + (err?.message || err));
+        ref = null;
+      }
+      m.set(rec, ref);
+    }
+    return m.get(rec);
+  }
+
+  // A picture of words written with a font of the document (scale: pixels per point), to show an edited line
+  // as it will be saved. { png, width, height, top } in page units (top: from the picture's top edge to the
+  // first baseline); { missing } when the font lacks letters; null when it cannot be used.
+  function ownText(id, fid, name, text, size, color, scale = 4) {
+    const plan = ownPlan(id, fid, name, String(text).split("\n"));
+    if (!plan || !plan.rec) return plan;
+    const f = plan.rec.font, lh = 1.2 * size;
+    let wmax = 0;
+    const rows = plan.lines.map((items) => {
+      let x = 0;
+      const g = [];
+      for (const it of items) {
+        if (it.gid != null) { g.push([it.gid, x, it.ucs]); x += f.advanceGlyph(it.gid, 0) * size; } else x += it.gap * size;
+      }
+      wmax = Math.max(wmax, x);
+      return g;
+    });
+    const top = size * 1.15, W = wmax + size * 0.3, H = top + (rows.length - 1) * lh + size * 0.45;
+    const s = Math.max(0.5, Math.min(scale, 8000 / W, 4000 / H));
+    const pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, Math.ceil(W * s), Math.ceil(H * s)], true);
+    pix.clear();
+    const dev = new mupdf.DrawDevice(mupdf.Matrix.identity, pix);
+    const t = new mupdf.Text();
+    rows.forEach((g, k) => { for (const [gid, x, ucs] of g) t.showGlyph(f, [size, 0, 0, -size, x, top + k * lh], gid, ucs || 0, 0); });
+    try { dev.fillText(t, [s, 0, 0, s, 0, 0], mupdf.ColorSpace.DeviceRGB, (color || [0, 0, 0]).slice(0, 3), 1); } finally { dev.close(); }
+    const png = new Uint8Array(pix.asPNG());
+    return { png, width: pix.getWidth() / s, height: pix.getHeight() / s, top };
+  }
+
   // Text lines with position, size and font hints: used by "Edit text" and copy.
   // `invisible` marks lines of an OCR text layer: the words you see there are pixels of a picture.
   function lines(id, index) {
     const page = entry(id).doc.loadPage(index);
+    const hidden = scanPage(id, index, page);
+    const reg = fontReg(id);
     const st = page.toStructuredText("preserve-whitespace");
-    const hidden = invisibleGlyphs(page);
     const isHidden = (o) => {
       for (let i = 0; i < hidden.length; i += 2) if (Math.abs(hidden[i] - o[0]) < 0.75 && Math.abs(hidden[i + 1] - o[1]) < 0.75) return true;
       return false;
@@ -527,16 +742,23 @@ export function createEngine(mupdf, host) {
     let cur = null;
     st.walk({
       beginLine(bbox, wmode, dir) {
-        cur = { bbox, wmode, dir, text: "", size: 0, origin: null, font: null, color: null, origins: [] };
+        cur = { bbox, wmode, dir, text: "", size: 0, origin: null, font: null, color: null, origins: [], gw: 0 };
       },
       onChar(c, origin, f, size, quad, color) {
         if (!cur) return;
         if (!cur.origin) {
           cur.origin = origin;
-          cur.font = { name: f.getName(), bold: f.isBold(), serif: f.isSerif(), mono: f.isMono(), italic: f.isItalic() };
+          // fid: the font's place in the document's font list; own: it can be written with again
+          const rec = reg.byFont.get(f.pointer);
+          cur.font = {
+            name: f.getName(), bold: f.isBold(), serif: f.isSerif(), mono: f.isMono(), italic: f.isItalic(),
+            fid: rec ? rec.id : -1, own: Boolean(rec && rec.kind === "truetype"),
+            serifFlag: rec && rec.described ? Boolean(rec.flags & 2) : null, fixedFlag: rec && rec.described ? Boolean(rec.flags & 1) : null,
+          };
           cur.color = color;
         }
-        if (c.trim()) cur.origins.push(origin);
+        // the letters' widths, to find an open font with the same widths when the font is not reused
+        if (c.trim()) { cur.origins.push(origin); cur.gw += Math.hypot(quad[2] - quad[0], quad[3] - quad[1]); }
         cur.text += c;
         cur.size = Math.max(cur.size, size);
       },
@@ -1316,26 +1538,47 @@ export function createEngine(mupdf, host) {
     return m.get(key);
   }
 
-  // Draws a text block. o: { x, y (baseline of first line), size, font, color, lines[], lineHeight, angle, opacity, invisible, scaleX }
+  // Draws a text block. o: { x, y (baseline of first line), size, font, color, lines[], lineHeight, angle, opacity,
+  // invisible, scaleX, slant (lean the letters: italic for a family without an italic cut),
+  // own: { src, fid, name } (write with that font of a document when it has every letter; else with o.font) }
   async function drawText(doc, cb, o) {
-    const f = await font(o.font);
-    const fname = cb.fontName(o.font, await fontRef(doc, o.font));
+    const plan = o.own ? ownPlan(o.own.src, o.own.fid, o.own.name, o.lines) : null;
+    const ref = plan && plan.rec ? ownRef(doc, plan.rec) : null;
+    const f = ref ? null : await font(o.font);
+    const fname = ref ? cb.fontName(`own:${o.own.src}:${o.own.fid}`, ref) : cb.fontName(o.font, await fontRef(doc, o.font));
     const size = o.size || 12;
     const lh = (o.lineHeight || 1.2) * size;
     const a = ((o.angle || 0) * Math.PI) / 180;
     const cos = Math.cos(a), sin = Math.sin(a);
+    const k0 = !ref && o.slant ? SLANT : 0;
     const ops = cb.ops;
     ops.push("q");
     if (o.opacity != null && o.opacity < 1) ops.push(`/${cb.gs(o.opacity)} gs`);
     ops.push(`${rgb(o.color)} rg`);
     o.lines.forEach((line, k) => {
-      const gids = glyphIds(f, line);
-      if (!gids.length) return;
+      let show;
+      if (ref) {
+        // glyph runs, with gaps where the font has no space: [<0012003a> -250 <0041>] TJ
+        const parts = [];
+        let run = [];
+        for (const it of plan.lines[k]) {
+          if (it.gid != null) { run.push(it.gid); continue; }
+          if (run.length) { parts.push(`<${hex(run)}>`); run = []; }
+          parts.push(num(-it.gap * 1000));
+        }
+        if (run.length) parts.push(`<${hex(run)}>`);
+        if (!parts.length) return;
+        show = `[${parts.join(" ")}] TJ`;
+      } else {
+        const gids = glyphIds(f, line);
+        if (!gids.length) return;
+        show = `<${hex(gids)}> Tj`;
+      }
       const x = o.x + k * lh * sin;
       const y = o.y + k * lh * cos;
       const tz = o.scaleX ? ` ${num(o.scaleX * 100)} Tz` : "";
       const tr = o.invisible ? " 3 Tr" : "";
-      ops.push(`BT /${fname} ${num(size)} Tf${tz}${tr} ${num(cos)} ${num(-sin)} ${num(-sin)} ${num(-cos)} ${num(x)} ${num(y)} Tm <${hex(gids)}> Tj ET`);
+      ops.push(`BT /${fname} ${num(size)} Tf${tz}${tr} ${num(cos)} ${num(-sin)} ${num(k0 * cos - sin)} ${num(-k0 * sin - cos)} ${num(x)} ${num(y)} Tm ${show} ET`);
     });
     ops.push("Q");
   }
@@ -3494,7 +3737,7 @@ export function createEngine(mupdf, host) {
 
   return {
     open, unlock, openImage, blank, close, info: docInfo,
-    render, renderPng, lines, words, slidesData, prepareSignature, signatures, signatureData, rangeDigest, selection, search, text, outline, links, props,
+    render, renderPng, lines, ownText, words, slidesData, prepareSignature, signatures, signatureData, rangeDigest, selection, search, text, outline, links, props,
     headings, webLinks, resizePages,
     annots, markedText, caretAt, commentSummary, pageLabels,
     addAnnots, removeAnnots, importFdf, mergeComments, fieldValues, fillFields, detectFields, textStats, transitions,

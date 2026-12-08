@@ -8,7 +8,7 @@ export default {
   "Add text": "Tekst toevoegen",
   "Click on the page where you want to type.": "Klik op de pagina waar je wilt typen.",
   "Edit text": "Tekst wijzigen",
-  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. Beta: the replacement font can look slightly different.": "Klik op een regel van de eigen tekst van het document om die te wijzigen. Voor scans en foto's eerst Doorzoekbaar maken (OCR) gebruiken. Bèta: het vervangende lettertype kan er iets anders uitzien.",
+  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. The line keeps the document's font when it has every letter you type; otherwise the closest open font is used.": "Klik op een regel van de eigen tekst van het document om die te wijzigen. Voor scans en foto's eerst Doorzoekbaar maken (OCR) gebruiken. De regel houdt het lettertype van het document als dat elke letter heeft die je typt; anders wordt het meest gelijkende open lettertype gebruikt.",
   "Picture": "Afbeelding",
   "Drag to cover something with white. It only hides it: for private data use Redact.": "Sleep om iets met wit te bedekken. Het verbergt het alleen: gebruik Weglakken voor privégegevens.",
   "Comment": "Opmerking",
@@ -1875,4 +1875,7 @@ export default {
   "Open the Store page": "De Store-pagina openen",
   "No thanks": "Nee, bedankt",
   "Rate Anchor PDF": "Anchor PDF beoordelen",
+  "Document font ({name})": "Lettertype van het document ({name})",
+  "Italic": "Cursief",
+  "The document's own font lacks these letters: {letters}. This line uses the closest font that has them: {font}.": "Het lettertype van het document mist deze letters: {letters}. Deze regel gebruikt het meest gelijkende lettertype dat ze wel heeft: {font}.",
 };

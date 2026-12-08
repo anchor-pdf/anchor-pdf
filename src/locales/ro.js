@@ -8,7 +8,7 @@ export default {
   "Add text": "Adăugare text",
   "Click on the page where you want to type.": "Faceți clic pe pagină acolo unde vreți să scrieți.",
   "Edit text": "Editare text",
-  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. Beta: the replacement font can look slightly different.": "Faceți clic pe un rând din textul documentului pentru a-l modifica. Scanările și fotografiile au nevoie mai întâi de Recunoaștere text (OCR). Beta: fontul înlocuitor poate arăta puțin diferit.",
+  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. The line keeps the document's font when it has every letter you type; otherwise the closest open font is used.": "Faceți clic pe un rând din textul documentului pentru a-l modifica. Scanările și fotografiile au nevoie mai întâi de Recunoaștere text (OCR). Rândul păstrează fontul documentului dacă acesta are fiecare literă pe care o tastați; altfel se folosește cel mai apropiat font liber.",
   "Picture": "Imagine",
   "Drag to cover something with white. It only hides it: for private data use Redact.": "Trageți pentru a acoperi ceva cu alb. Doar ascunde: pentru date private folosiți Înnegrire.",
   "Comment": "Comentariu",
@@ -1768,4 +1768,7 @@ export default {
   "Open the Store page": "Deschideți pagina din Store",
   "No thanks": "Nu, mulțumesc",
   "Rate Anchor PDF": "Evaluați Anchor PDF",
+  "Document font ({name})": "Fontul documentului ({name})",
+  "Italic": "Cursiv",
+  "The document's own font lacks these letters: {letters}. This line uses the closest font that has them: {font}.": "Fontului documentului îi lipsesc aceste litere: {letters}. Rândul acesta folosește cel mai apropiat font care le are: {font}.",
 };

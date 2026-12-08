@@ -8,7 +8,7 @@ export default {
   "Add text": "Aggiungi testo",
   "Click on the page where you want to type.": "Fai clic sulla pagina nel punto in cui vuoi scrivere.",
   "Edit text": "Modifica testo",
-  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. Beta: the replacement font can look slightly different.": "Fai clic su una riga del testo del documento per cambiarla. Scansioni e foto richiedono prima Rendi ricercabile (OCR). Beta: il carattere sostitutivo può apparire leggermente diverso.",
+  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. The line keeps the document's font when it has every letter you type; otherwise the closest open font is used.": "Fai clic su una riga del testo del documento per cambiarla. Scansioni e foto richiedono prima Rendi ricercabile (OCR). La riga mantiene il carattere del documento se contiene ogni lettera che digiti; altrimenti si usa il carattere libero più simile.",
   "Picture": "Immagine",
   "Drag to cover something with white. It only hides it: for private data use Redact.": "Trascina per coprire qualcosa di bianco. Lo nasconde soltanto: per i dati privati usa Oscura.",
   "Comment": "Commento",
@@ -1767,4 +1767,7 @@ export default {
   "Open the Store page": "Apri la pagina dello Store",
   "No thanks": "No, grazie",
   "Rate Anchor PDF": "Valuta Anchor PDF",
+  "Document font ({name})": "Carattere del documento ({name})",
+  "Italic": "Corsivo",
+  "The document's own font lacks these letters: {letters}. This line uses the closest font that has them: {font}.": "Al carattere del documento mancano queste lettere: {letters}. Questa riga usa il carattere più simile che le contiene: {font}.",
 };

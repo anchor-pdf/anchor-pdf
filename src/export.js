@@ -3,7 +3,7 @@
 import { state } from "./state.js";
 import { call } from "./rpc.js";
 import { hexToRgb, baseName } from "./util.js";
-import { ensureFont, baselineRatio, fontKey } from "./fonts.js";
+import { ensureFont, baselineRatio, fontKey, slanted, usesOwnFont } from "./fonts.js";
 import { calloutLine } from "./geom.js";
 import { textsForPage, dateText } from "./numbering.js";
 
@@ -23,7 +23,7 @@ async function pageObjects(list) {
     switch (o.type) {
       case "text":
       case "edittext": {
-        const key = fontKey(o.family, o.bold);
+        const key = fontKey(o.family, o.bold, o.italic);
         await ensureFont(key).catch(() => {});
         const a = ((o.angle || 0) * Math.PI) / 180;
         const b = baselineRatio(key) * o.size;
@@ -38,6 +38,8 @@ async function pageObjects(list) {
         out.push({
           type: "text", font: key, size: o.size, color: hexToRgb(o.color), lines: o.text.split("\n"), angle: o.angle || 0,
           x: o.x + b * Math.sin(a), y: o.y + b * Math.cos(a),
+          // italic for a family without an italic cut; the document's own font when it has every letter
+          slant: slanted(o.family, o.bold, o.italic), own: usesOwnFont(o) ? o.own : null,
         });
         break;
       }

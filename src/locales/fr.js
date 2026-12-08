@@ -8,7 +8,7 @@ export default {
   "Add text": "Ajouter du texte",
   "Click on the page where you want to type.": "Cliquez sur la page à l'endroit où vous voulez écrire.",
   "Edit text": "Modifier le texte",
-  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. Beta: the replacement font can look slightly different.": "Cliquez sur une ligne du texte du document pour la modifier. Les scans et les photos doivent d'abord passer par Rendre interrogeable (OCR). Bêta : la police de remplacement peut paraître légèrement différente.",
+  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. The line keeps the document's font when it has every letter you type; otherwise the closest open font is used.": "Cliquez sur une ligne du texte du document pour la modifier. Les scans et les photos doivent d'abord passer par Rendre interrogeable (OCR). La ligne garde la police du document si celle-ci contient toutes les lettres que vous tapez ; sinon, la police libre la plus proche est utilisée.",
   "Picture": "Image",
   "Drag to cover something with white. It only hides it: for private data use Redact.": "Faites glisser pour recouvrir quelque chose de blanc. Cela ne fait que le cacher : pour des données privées, utilisez Biffer.",
   "Comment": "Commentaire",
@@ -1771,4 +1771,7 @@ export default {
   "Open the Store page": "Ouvrir la page du Store",
   "No thanks": "Non merci",
   "Rate Anchor PDF": "Noter Anchor PDF",
+  "Document font ({name})": "Police du document ({name})",
+  "Italic": "Italique",
+  "The document's own font lacks these letters: {letters}. This line uses the closest font that has them: {font}.": "La police du document n'a pas ces lettres : {letters}. Cette ligne utilise la police la plus proche qui les a : {font}.",
 };

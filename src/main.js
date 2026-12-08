@@ -5,13 +5,13 @@ import { state, on, emit, history, newKey, setPages, pageByKey, search, setObjec
 import { call, startWorker } from "./rpc.js";
 import { usCustomary } from "./util.js";
 import { $, $$, h, icon, toast, readFile, kindOf, jpegOrientation, normalizeImage, clamp, clone, uid, mod, baseName, debounce, openDialog, popupMenu, panelId, closePanel, saveFile, isMac } from "./util.js";
-import { initViewer, setZoom, fitZoom, setSpread, setSinglePage, setCoverPage, setReverseView, pairStart, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages, setHideComments, MARK_NAMES, editTextbox, openComment, FIELD_NAMES, finishPolygon } from "./viewer.js";
+import { initViewer, setZoom, fitZoom, setSpread, setSinglePage, setCoverPage, setReverseView, pairStart, pageStep, scrollToPage, scrollToRect, select, deleteSelected, updateSelected, startEdit, finishEdit, isEditing, cancelPlacing, closePopover, redrawAll, rerenderAll, nightPages, setHideComments, MARK_NAMES, editTextbox, openComment, FIELD_NAMES, finishPolygon, ownFontName } from "./viewer.js";
 import { commentsPanel, makeSummary } from "./comments.js";
 import { labelFor } from "./numbering.js";
 import { FIELD_KINDS, FIELD_ICONS, DATE_FORMATS, fieldQuick, fieldPanel, fieldCount } from "./formfields.js";
 import { openCommands, commandsOpen } from "./commands.js";
 import { initOrganizer, render as renderOrganizer, thumbs, compactRanges } from "./organize.js";
-import { FAMILIES, ensureFont } from "./fonts.js";
+import { FAMILIES, ensureFont, fontKey } from "./fonts.js";
 import {
   busy, downloadDialog, askPassword, signatureDialog, pickImage, pageNumbersDialog, pageLabelsDialog, watermarkDialog, protectDialog,
   compressDialog, convertDialog, splitDialog, aboutDialog, redactSearchConfirm, propertiesPanel, viewerHelpPanel, defaultAppGuide, SOURCE_URL, feedbackUrl, BUILD, SOURCE_OF_BUILD, APP_VERSION,
@@ -61,7 +61,7 @@ const TOOLS = [
   { id: "write", label: t("Write a document"), short: t("Write"), icon: "write", always: true, hint: t("A letter or report, saved as an accessible PDF"), action: () => startWriter() },
   { group: t("Edit") },
   { id: "text", label: t("Add text"), short: ts("Add text"), icon: "text", hint: t("Click on the page where you want to type.") },
-  { id: "edittext", label: t("Edit text"), short: ts("Edit text"), icon: "edittext", hint: t("Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. Beta: the replacement font can look slightly different.") },
+  { id: "edittext", label: t("Edit text"), short: ts("Edit text"), icon: "edittext", hint: t("Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. The line keeps the document's font when it has every letter you type; otherwise the closest open font is used.") },
   { id: "image", label: t("Picture"), short: ts("Picture"), icon: "image", action: () => pickImage() },
   { id: "whiteout", label: t("White-out"), short: ts("White-out"), icon: "whiteout", hint: t("Drag to cover something with white. It only hides it: for private data use Redact.") },
   { id: "link", label: t("Link"), short: ts("Link"), icon: "link", side: false, hint: t("Drag a box over the words or picture that should be the link, then type a web address or choose a page.") },
@@ -931,10 +931,24 @@ function textControls(get, set) {
   const fam = FAMILIES.find((f) => f.id === s.family) || FAMILIES[0];
   const size = h("input", { type: "number", min: 4, max: 200, step: 1, value: s.size, "aria-label": t("Font size") });
   size.addEventListener("change", () => set({ size: clamp(Number(size.value) || 12, 4, 200) }));
+  // an edited line can keep the document's own font (first in the list); picking another font, bold or
+  // italic switches to the open fonts
+  const own = Boolean(s.own) && !s.angle;
+  const useOwn = own && s.useOwn !== false;
+  const leave = own ? { useOwn: false } : {};
+  const options = FAMILIES.map((f) => h("option", { value: f.id, selected: !useOwn && f.id === s.family }, f.label));
+  if (own) options.unshift(h("option", { value: "__own", selected: useOwn }, t("Document font ({name})", { name: ownFontName(s.own.name) })));
+  const pressed = (on) => (on ? { background: "var(--brand-soft)" } : {});
   return [
-    h("select", { "aria-label": t("Font"), onchange: (e) => { const f = e.target.value; ensureFont(f); set({ family: f, bold: FAMILIES.find((x) => x.id === f)?.bold ? s.bold : false }); } },
-      FAMILIES.map((f) => h("option", { value: f.id, selected: f.id === s.family }, f.label))),
-    h("button", { type: "button", class: "icon", title: t("Bold"), "aria-label": t("Bold"), "aria-pressed": String(Boolean(s.bold)), disabled: !fam.bold, onclick: () => set({ bold: !s.bold }), style: s.bold ? { background: "var(--brand-soft)" } : {} }, icon("bold", 18)),
+    h("select", { "aria-label": t("Font"), onchange: (e) => {
+      const f = e.target.value;
+      if (f === "__own") return set({ useOwn: true });
+      const nf = FAMILIES.find((x) => x.id === f);
+      ensureFont(fontKey(f, nf?.bold && s.bold, nf?.italic && s.italic));
+      set({ family: f, bold: nf?.bold ? s.bold : false, italic: nf?.italic ? s.italic : false, ...leave });
+    } }, options),
+    h("button", { type: "button", class: "icon", title: t("Bold"), "aria-label": t("Bold"), "aria-pressed": String(Boolean(s.bold) && !useOwn), disabled: !fam.bold, onclick: () => set({ bold: useOwn ? true : !s.bold, ...leave }), style: pressed(s.bold && !useOwn) }, icon("bold", 18)),
+    h("button", { type: "button", class: "icon", title: t("Italic"), "aria-label": t("Italic"), "aria-pressed": String(Boolean(s.italic) && !useOwn), disabled: !fam.italic, onclick: () => set({ italic: useOwn ? true : !s.italic, ...leave }), style: pressed(s.italic && !useOwn) }, icon("italic", 18)),
     h("label", {}, t("Size"), size),
     swatches(COLORS, s.color, (c) => set({ color: c })),
   ];

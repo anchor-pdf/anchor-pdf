@@ -1,27 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The fonts used for text you add. The same files are embedded in the PDF, so what you
+// The fonts used for text you add or change. The same files are embedded in the PDF, so what you
 // see on screen is what you get in the file (kerning and ligatures are off on both sides).
+// The list of fonts lives in fontfiles.js, shared with the PDF engine.
+import { FAMILIES as ALL, FONT_TABLE, fontKey, slanted, hasBold, hasItalic } from "./fontfiles.js";
 
-export const FONTS = {
-  sans: { family: "AnchorSans", file: "LiberationSans-Regular.ttf" },
-  "sans-bold": { family: "AnchorSansBold", file: "LiberationSans-Bold.ttf" },
-  serif: { family: "AnchorSerif", file: "LiberationSerif-Regular.ttf" },
-  "serif-bold": { family: "AnchorSerifBold", file: "LiberationSerif-Bold.ttf" },
-  mono: { family: "AnchorMono", file: "LiberationMono-Regular.ttf" },
-  "script-1": { family: "AnchorScript1", file: "DancingScript-Medium.ttf" },
-  "script-2": { family: "AnchorScript2", file: "GreatVibes-Regular.ttf" },
-  "script-3": { family: "AnchorScript3", file: "Caveat-Medium.ttf" },
-};
+export { fontKey, slanted, hasBold, hasItalic };
+export { matchFont } from "./fontmatch.js";
 
-// What the text tool offers. `bold` says whether a bold cut exists.
-export const FAMILIES = [
-  { id: "sans", label: "Sans", bold: true },
-  { id: "serif", label: "Serif", bold: true },
-  { id: "mono", label: "Mono", bold: false },
-  { id: "script-3", label: "Handwriting", bold: false },
-];
+export const FONTS = FONT_TABLE;
 
-export const fontKey = (family, bold) => (bold && FAMILIES.find((f) => f.id === family)?.bold ? `${family}-bold` : family);
+// What the text tool offers: id, label, and whether a bold cut exists (italic can always be had, slanted
+// where the family has no italic cut; not for the handwriting font)
+export const FAMILIES = ALL.map((f) => ({ id: f.id, label: f.label, bold: hasBold(f.id), italic: hasItalic(f.id) }));
+
 export const cssFamily = (key) => `"${(FONTS[key] || FONTS.sans).family}", sans-serif`;
 
 const loading = new Map();
@@ -58,3 +49,14 @@ export function measure(key, size, str) {
   if ("fontKerning" in ctx) ctx.fontKerning = "none";
   return ctx.measureText(str).width;
 }
+
+// CSS for a text object: the font of its family and style, slanted by the browser when the family has
+// no italic cut (the saved PDF slants it the same way).
+export function textCss(o) {
+  const key = fontKey(o.family, o.bold, o.italic);
+  return { key, fontFamily: cssFamily(key), fontStyle: slanted(o.family, o.bold, o.italic) ? "italic" : "normal" };
+}
+
+// An edited line is saved with the document's own font (when that font has every letter; see engine.js)
+// unless another font was picked for it, or it is turned.
+export const usesOwnFont = (o) => Boolean(o.own && o.useOwn !== false && !o.angle && o.text);

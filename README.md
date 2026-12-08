@@ -36,7 +36,7 @@ Undo and redo cover everything you add, page changes and rotations. Large files 
 
 ### Honest limits
 
-- **Edit text** changes one line at a time. The replacement uses a standard font (sans, serif or mono, regular or bold), so it can look slightly different from the original font. Paragraphs do not reflow.
+- **Edit text** changes one line at a time. When the PDF carries the line's font (TrueType, as Word, LibreOffice and browsers write) and that font has every letter you type, the line is saved in the document's own font. Otherwise it uses the closest of the app's open fonts: twins with the same letter widths for Arial, Times New Roman, Courier New, Calibri, Cambria, Georgia, Segoe UI, Verdana, Palatino, Bookman, Century Schoolbook, Century Gothic and Garamond, plus Roboto, Open Sans, Lato, Inter and Montserrat, each with bold and italic; for other fonts, the one whose letters are as wide. Paragraphs do not reflow.
 - **PDF to Word** keeps text, bold and italic, sizes, colours and pictures, but simplifies layouts such as columns and tables.
 - **OCR** works well on straight, clean scans of printed text. Handwriting is usually not recognised.
 - **Signatures** are pictures of a signature, which is what most everyday documents need. They are not qualified electronic signatures under eIDAS; for that, use **Sign with eID**.

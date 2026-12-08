@@ -2,6 +2,8 @@
 import * as mupdf from "../vendor/mupdf/mupdf.js";
 import { createEngine } from "../src/engine.js";
 import { buildDocx } from "../src/docx.js";
+import { matchFont } from "../src/fontmatch.js";
+const CLASS_SERIF = new Set(["serif", "caladea", "gelasio", "pagella", "bonum", "schola", "garamond"]);
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -567,6 +569,63 @@ check(pngs[0][1] === 0x50, "page to PNG");
   check(Math.abs(after.rect[0] - (before.rect[0] * c.s + c.ox)) < 0.5 && Math.abs(after.rect[1] - (before.rect[1] * c.s + c.oy)) < 0.5 && after.marked === before.marked, "a highlight moves with its words");
   const center = engine.resizePages(smp.id, [1], { w: 595.28, h: 1000, orient: "portrait", mode: "center" });
   check(center.changes[0].s === 1 && Math.round(center.pages[1].h) === 1000 && Math.round(center.pages[0].h) === 842, "keeping the size centres the content on the new paper; other pages stay as they were");
+}
+
+// 30. Edit text keeps the document's own font: fonts.pdf (made with LibreOffice) embeds subsets of Carlito,
+// DejaVu Serif and Liberation Mono as simple TrueType fonts whose built-in character tables are unusable,
+// so the glyphs come from how the page draws its own text.
+{
+  const fd = engine.open(read("fonts.pdf"), "fonts.pdf");
+  const ls = engine.lines(fd.id, 0);
+  const inv = ls.find((l) => l.text.startsWith("Invoice 2024"));
+  check(inv && inv.font.own && inv.font.fid >= 0 && /Carlito/.test(inv.font.name), `the invoice line's font can be written again (${inv?.font.name}, own ${inv?.font.own})`);
+  const m = matchFont({ ...inv.font, text: inv.text, width: inv.gw, size: inv.size });
+  check(m.family === "carlito" && m.how === "name", `Calibri's twin Carlito is the open font for it (${m.family}, ${m.how})`);
+  const thanks = ls.find((l) => l.text.startsWith("Thank you"));
+  const mt = matchFont({ ...thanks.font, text: thanks.text, width: thanks.gw, size: thanks.size });
+  check(CLASS_SERIF.has(mt.family) && mt.how === "width", `an unknown serif font gets the serif twin with the closest letter widths (${mt.family})`);
+  const ref = ls.find((l) => l.text.startsWith("Ref."));
+  check(matchFont({ ...ref.font, text: ref.text, width: ref.gw, size: ref.size }).family === "mono", "Liberation Mono stays mono");
+  // a picture of new words in the document's font, and a clear answer when it lacks letters
+  const pic = engine.ownText(fd.id, inv.font.fid, inv.font.name, "Invoice 2025 for Sample Company, total 1 534.50", inv.size, [0, 0, 0], 2);
+  check(pic && pic.png && pic.png.length > 500 && pic.width > 100, `the new words drawn in the document's font (${pic?.width?.toFixed(0)} pt wide)`);
+  const lack = engine.ownText(fd.id, inv.font.fid, inv.font.name, "Invoice 2025 Quarter", inv.size, [0, 0, 0], 2);
+  check(lack && lack.missing && lack.missing.includes("Q") && !lack.png, `letters the font lacks are named (${lack?.missing})`);
+  check(engine.ownText(fd.id, inv.font.fid, "Other-Font", "Invoice", inv.size, [0, 0, 0], 2) === null, "a font that is not the one asked for is never used");
+  // saving: the document's font when it has every letter, the twin when it does not; the words stay text
+  const edit = (txt, extra = {}) => [
+    { type: "redact", mode: "text", x: inv.bbox[0], y: inv.bbox[1] + 2, w: inv.bbox[2] - inv.bbox[0], h: inv.bbox[3] - inv.bbox[1] - 4 },
+    { type: "text", font: "carlito", size: inv.size, color: [0, 0, 0], lines: [txt], angle: 0, x: inv.origin[0], y: inv.origin[1], own: { src: fd.id, fid: inv.font.fid, name: inv.font.name }, ...extra },
+  ];
+  const fontsOf = (bytes) => {
+    const d = new mupdf.PDFDocument(bytes);
+    const names = [];
+    const walk = (res, depth) => {
+      if (!res || res.isNull() || depth > 3) return;
+      const f = res.get("Font");
+      if (f.isDictionary()) f.forEach((v) => names.push(`${v.get("Subtype").asName()}:${v.get("BaseFont").asName()}`));
+      const x = res.get("XObject");
+      if (x.isDictionary()) x.forEach((v) => walk(v.get("Resources"), depth + 1));
+    };
+    walk(d.loadPage(0).getObject().get("Resources"), 0);
+    const words = d.loadPage(0).toStructuredText().asText();
+    return { names, words };
+  };
+  const own = await engine.build({ pages: [{ src: fd.id, index: 0, key: "f" }], objects: { f: edit("Invoice 2025 for Sample Company, total 1 534.50") } });
+  const o1 = fontsOf(own.bytes);
+  check(o1.words.includes("Invoice 2025 for Sample Company, total 1 534.50") && !o1.words.includes("2024"), "the saved line reads as the new words (copy and search work)");
+  check(o1.names.some((n) => /^Type0:.*Carlito-Regular$/.test(n)) && !o1.names.some((n) => /:[A-Z]*\+?carlito$/.test(n)), `the new words use the document's Carlito again (${o1.names.join(", ")})`);
+  const twin = await engine.build({ pages: [{ src: fd.id, index: 0, key: "f" }], objects: { f: edit("Quarterly invoice") } });
+  const o2 = fontsOf(twin.bytes);
+  check(o2.words.includes("Quarterly invoice") && o2.names.some((n) => /:([A-Z]{6}\+)?carlito$/.test(n)) && !o2.names.some((n) => /^Type0:.*Carlito-Regular$/.test(n)), `missing letters: the line uses the bundled Carlito instead (${o2.names.join(", ")})`);
+  // italic for a family without an italic cut: the letters lean, as on screen
+  const slant = await engine.build({ pages: [{ src: fd.id, index: 0, key: "f" }], objects: { f: [{ type: "text", font: "selawik", size: 12, color: [0, 0, 0], lines: ["Leaning"], angle: 0, x: 72, y: 300, slant: true }] } });
+  const sd = new mupdf.PDFDocument(slant.bytes);
+  let streams = "";
+  sd.loadPage(0).getObject().get("Resources").get("XObject").forEach((v) => { streams += v.readStream().asString(); });
+  check(/ 1 0 0\.25 -1 72 300 Tm/.test(streams), "slanted italic: the text matrix leans the letters");
+  check(sd.loadPage(0).toStructuredText().asText().includes("Leaning"), "the slanted words are still text");
+  engine.close(fd.id);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");

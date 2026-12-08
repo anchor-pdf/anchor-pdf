@@ -408,6 +408,9 @@ html:not([data-ready]) :is(.top-actions, .how) { visibility: hidden; }
 .obj { position: absolute; }
 .obj-text { white-space: pre; line-height: 1.2; font-kerning: none; font-variant-ligatures: none; font-feature-settings: "kern" 0, "liga" 0, "clig" 0, "calt" 0; transform-origin: 0 0; cursor: move; }
 .obj-text.empty::before { content: "Type here"; color: #9aa; }
+/* an edited line shown in the document's own font: a picture drawn by the PDF engine over the (hidden) text */
+.obj-text.own-font { color: transparent !important; }
+.obj-own { position: absolute; pointer-events: none; max-width: none; }
 textarea.obj-text { background: rgb(255 255 255 / 0.4); border: 0; outline: calc(1.5px * var(--inv)) dashed var(--sel); padding: 0; margin: 0; resize: none; overflow: hidden; cursor: text; min-width: 1em; color: inherit; border-radius: 0; min-height: 0; }
 .obj-cover { background: var(--cover, #fff); }
 .obj-image { transform-origin: 0 0; cursor: move; user-select: none; -webkit-user-drag: none; }
@@ -841,7 +844,7 @@ a { color: var(--brand-strong); }
 
 /* Dark pages for night reading: the page pixels are made dark by the renderer; what you add on top follows here */
 :root[data-night] .page { background: #212121; }
-:root[data-night] .obj-text, :root[data-night] .obj-vec, :root[data-night] .obj-whiteout, :root[data-night] .obj-cover, :root[data-night] .obj-box:not(.obj-redact) { filter: invert(0.87) hue-rotate(180deg); }
+:root[data-night] .obj-text, :root[data-night] .obj-own, :root[data-night] .obj-vec, :root[data-night] .obj-whiteout, :root[data-night] .obj-cover, :root[data-night] .obj-box:not(.obj-redact) { filter: invert(0.87) hue-rotate(180deg); }
 :root[data-night] .obj-image { background: #e9e9e9; }
 :root[data-night] .obj-hl { mix-blend-mode: screen; }
 

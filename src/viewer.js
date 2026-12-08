@@ -5,7 +5,8 @@ import { t, tn } from "./i18n.js";
 import { state, on, emit, editObjects, findObject, pageByKey, history, images, search, setObjects } from "./state.js";
 import { call } from "./rpc.js";
 import { $, h, uid, clamp, clone, hexToRgb, throttle, debounce, toast, icon, mod, baseName } from "./util.js";
-import { ensureFont, baselineRatio, cssFamily, fontKey, measure } from "./fonts.js";
+import { ensureFont, baselineRatio, cssFamily, fontKey, measure, textCss, matchFont, usesOwnFont, FAMILIES } from "./fonts.js";
+import { styleOf } from "./fontmatch.js";
 import { cloudSegments, calloutLine, caretBox } from "./geom.js";
 import { textsForPage, dateText } from "./numbering.js";
 
@@ -432,11 +433,12 @@ function renderObject(v, o) {
         const c = o.cover;
         add(h("div", { class: "obj obj-cover", style: { left: px(c.x), top: px(c.y), width: px(c.w), height: px(c.h), "--cover": c.fill || "#fff" } }));
       }
-      const key = fontKey(o.family, o.bold);
-      ensureFont(key).then(() => {}, () => {});
+      const css = textCss(o);
+      ensureFont(css.key).then(() => {}, () => {});
       const el = add(h("div", { class: "obj obj-text" + (o.text ? "" : " empty"), style: {
-        left: px(o.x), top: px(o.y), fontSize: px(o.size), fontFamily: cssFamily(key), color: o.color, transform: rotateCss(o),
+        left: px(o.x), top: px(o.y), fontSize: px(o.size), fontFamily: css.fontFamily, fontStyle: css.fontStyle, color: o.color, transform: rotateCss(o),
       } }));
+      if (usesOwnFont(o)) ownPicture(v, o, el, css.key);
       el.textContent = o.text;
       break;
     }
@@ -842,6 +844,15 @@ function onPointerDown(e) {
     const o = hitObj;
     if (editing && editing.id === hitId) return;
     finishEdit();
+    // A second click on the same text within a moment opens it for typing: the page redraws between
+    // the two clicks, so the browser's own double-click never arrives.
+    const now = Date.now();
+    const again = lastHit && lastHit.id === hitId && now - lastHit.at < 450;
+    lastHit = { id: hitId, at: now };
+    if (again && o && (o.type === "text" || o.type === "edittext")) {
+      select(v.key, hitId);
+      return startEdit(v, o);
+    }
     if (o && state.tool === "text" && (o.type === "text" || o.type === "edittext")) {
       select(v.key, hitId);
       return startEdit(v, o);
@@ -886,6 +897,8 @@ function onPointerDown(e) {
     default: return;
   }
 }
+
+let lastHit = null; // the object the last click landed on, and when
 
 function onDoubleClick(e) {
   if (poly) { finishPolygon(); return; }
@@ -1011,12 +1024,14 @@ export function startEdit(v, o, before = null, isNew = false) {
   drawOverlay(v);
   const el = v.objs.querySelector(`.obj-text[data-id="${o.id}"]`);
   if (!el) return;
-  const key = fontKey(o.family, o.bold);
+  const css = textCss(o);
+  const key = css.key;
   const ta = h("textarea", { class: "obj obj-text", spellcheck: "true", wrap: "off", "aria-label": t("Text"), placeholder: t("Type here"), style: {
-    left: px(o.x), top: px(o.y), fontSize: px(o.size), fontFamily: cssFamily(key), color: o.color, transform: rotateCss(o), lineHeight: "1.2",
+    left: px(o.x), top: px(o.y), fontSize: px(o.size), fontFamily: css.fontFamily, fontStyle: css.fontStyle, color: o.color, transform: rotateCss(o), lineHeight: "1.2",
   } });
   ta.value = o.text;
   el.style.visibility = "hidden";
+  v.objs.querySelector(`.obj-own[data-id="${o.id}"]`)?.remove(); // typing shows the open font; the picture comes back after
   v.objs.append(ta);
   editing = { key: v.key, id: o.id, textarea: ta, mirror: el, before: before || clone(state.objects[v.key]), isNew };
   const fit = () => {
@@ -1072,6 +1087,50 @@ async function checkEditable() {
   try { if (!(await pageLines(v)).length && state.tool === "edittext") offerOcr(); } catch { /* the click will tell */ }
 }
 
+/* ---------- the document's own font, for edited lines ---------- */
+// An edited line is saved with the document's own font when that font is in the file and has every letter
+// typed. While typing you see the closest open font; afterwards the line shows as a picture of the real
+// letters, drawn by the PDF engine, so the screen shows what the saved file will.
+
+const ownPics = new Map(); // object id -> { sig, pic: { url, width, height, top } | null, missing }
+const toldMissing = new Map(); // object id -> the words we said the document's font cannot write
+
+function ownPicture(v, o, el, key) {
+  const sig = JSON.stringify([o.own.src, o.own.fid, o.text, o.size, o.color]);
+  const show = (entry) => {
+    const live = v.objs.querySelector(`.obj-text[data-id="${o.id}"]`);
+    if (!live || !entry?.pic || (editing && editing.id === o.id)) return;
+    const base = o.y + baselineRatio(key) * o.size;
+    live.classList.add("own-font");
+    v.objs.querySelector(`.obj-own[data-id="${o.id}"]`)?.remove();
+    const img = h("img", { class: "obj obj-own", alt: "", draggable: "false", src: entry.pic.url, style: {
+      left: px(o.x), top: px(base - entry.pic.top), width: px(entry.pic.width), height: px(entry.pic.height),
+    } });
+    img.dataset.id = o.id;
+    live.after(img);
+  };
+  const have = ownPics.get(o.id);
+  if (have && have.sig === sig) return show(have);
+  call("ownText", [o.own.src, o.own.fid, o.own.name, o.text, o.size, hexToRgb(o.color), 4]).then((r) => {
+    const old = ownPics.get(o.id);
+    if (old?.pic) URL.revokeObjectURL(old.pic.url);
+    const entry = { sig, pic: null, missing: "" };
+    if (r && r.png) entry.pic = { url: URL.createObjectURL(new Blob([r.png], { type: "image/png" })), width: r.width, height: r.height, top: r.top };
+    else if (r && r.missing) entry.missing = r.missing;
+    ownPics.set(o.id, entry);
+    show(entry);
+    if (entry.missing && toldMissing.get(o.id) !== o.text) {
+      toldMissing.set(o.id, o.text);
+      toast(t("The document's own font lacks these letters: {letters}. This line uses the closest font that has them: {font}.", { letters: [...entry.missing].join(" "), font: FAMILIES.find((f) => f.id === o.family)?.label || o.family }), "info", 7000);
+    }
+  }, () => {});
+}
+
+// "ABCDEF+TimesNewRomanPS-BoldMT" -> "Times New Roman PS"
+export function ownFontName(name) {
+  return String(name || "").replace(/^[A-Z]{6}\+/, "").split(/[-,]/)[0].replace(/(MT|PS|PSMT|Std|LT)$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").trim() || "?";
+}
+
 /* ---------- edit existing text (one line at a time) ---------- */
 
 async function pageLines(v) {
@@ -1114,7 +1173,14 @@ function sampleColors(v, b) {
   const x1 = Math.min(v.canvas.width, Math.ceil((b[2] + 2) * s)), y1 = Math.min(v.canvas.height, Math.ceil((b[3] + 2) * s));
   if (x1 - x0 < 3 || y1 - y0 < 3) return null;
   let data;
-  try { data = v.canvas.getContext("2d").getImageData(x0, y0, x1 - x0, y1 - y0).data; } catch { return null; }
+  try {
+    // read a copy of the spot, so the page canvas itself is never read back (slow, and the browser warns)
+    const spot = document.createElement("canvas");
+    spot.width = x1 - x0; spot.height = y1 - y0;
+    const sc = spot.getContext("2d", { willReadFrequently: true });
+    sc.drawImage(v.canvas, x0, y0, x1 - x0, y1 - y0, 0, 0, x1 - x0, y1 - y0);
+    data = sc.getImageData(0, 0, x1 - x0, y1 - y0).data;
+  } catch { return null; }
   const step = Math.max(1, Math.floor(data.length / 4 / 40000)) * 4;
   const px = [];
   const night = nightPages();
@@ -1144,17 +1210,21 @@ async function editLine(v, pt) {
   const l = lineAt(lines, pt);
   if (!l) return toast(t("Click on a line of text to change it."));
   if (l.wmode || Math.abs(l.dir[1]) > 0.01) return toast(t("Only straight, horizontal lines can be edited."));
-  const family = l.font.mono ? "mono" : l.font.serif ? "serif" : "sans";
-  const key = fontKey(family, l.font.bold);
-  await ensureFont(key).catch(() => {});
   // On a scan or photo the visible words are pixels: cover them in the paper's colour and write in the ink's colour.
   const scan = Boolean(l.invisible);
+  // the open font closest to the document's (the same letter widths), with its bold and italic
+  const m = scan ? { family: "sans", ...styleOf(l.font.name, l.font) } : matchFont({ ...l.font, text: l.text, width: l.gw, size: l.size });
+  const { family, bold, italic } = m;
+  const key = fontKey(family, bold, italic);
+  await ensureFont(key).catch(() => {});
   // OCR sizes words by their box (capital top to descender bottom), about 0.86 of the real font size
   const size = Math.round((scan ? Math.min(l.size / 0.86, (l.bbox[3] - l.bbox[1]) * 1.15) : l.size) * 10) / 10;
   const colors = sampleColors(v, l.bbox);
   const pad = scan ? (l.bbox[3] - l.bbox[1]) * 0.08 : 0;
   const o = {
-    id: newId(), type: "edittext", family, bold: l.font.bold, size, color: scan && colors ? colors.ink : toHex(l.color),
+    id: newId(), type: "edittext", family, bold, italic, size, color: scan && colors ? colors.ink : toHex(l.color),
+    // the document's own font, written again when it has every letter (engine.js ownPlan)
+    own: !scan && l.font.own && l.font.fid >= 0 ? { src: v.page.src, fid: l.font.fid, name: l.font.name } : null,
     x: l.origin[0], y: l.origin[1] - baselineRatio(key) * size,
     text: l.text.replace(/\s+$/, ""),
     cover: { x: l.bbox[0] - 0.5 - pad, y: l.bbox[1] - pad, w: l.bbox[2] - l.bbox[0] + 1 + 2 * pad, h: l.bbox[3] - l.bbox[1] + 2 * pad, fill: colors?.paper || "#ffffff" },
@@ -1821,10 +1891,11 @@ export function updateSelected(label, fn) {
   if (editing && editing.id === o.id) {
     fn(o);
     const ta = editing.textarea;
-    const key = fontKey(o.family, o.bold);
-    Object.assign(ta.style, { fontSize: px(o.size), fontFamily: cssFamily(key), color: o.color });
-    Object.assign(editing.mirror.style, { fontSize: px(o.size), fontFamily: cssFamily(key), color: o.color });
-    ensureFont(key).then(() => ta.dispatchEvent(new Event("input")));
+    const css = textCss(o);
+    const look = { fontSize: px(o.size), fontFamily: css.fontFamily, fontStyle: css.fontStyle, color: o.color };
+    Object.assign(ta.style, look);
+    Object.assign(editing.mirror.style, look);
+    ensureFont(css.key).then(() => ta.dispatchEvent(new Event("input")));
     return true;
   }
   editObjects(s.key, label, (l) => { const x = l.find((n) => n.id === s.id); if (x) fn(x); });

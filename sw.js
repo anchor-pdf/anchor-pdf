@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Offline support: keeps the app's own files in the browser's cache. It never sees your PDFs.
-const VERSION = "anchor-pdf-1.22.1";
+const VERSION = "anchor-pdf-1.23.0";
 // The PDF and OCR engines and the fonts (everything in vendor/ and fonts/) change far less often than the app.
 // They live in a cache of their own, named after a fingerprint of those files, so an app update does not
 // download them again. tests/offline.py checks that the fingerprint matches the files.
-const ASSETS = "anchor-pdf-assets-cc39ff15a3ee";
+const ASSETS = "anchor-pdf-assets-b6faa6ab9125";
 const CORE = [
   "./", "index.html", "manifest.webmanifest", "icons/icon-16.png", "icons/icon-32.png", "icons/icon-192.png",
-  "src/app.css", "src/theme.js", "src/main.js", "src/state.js", "src/util.js", "src/rpc.js", "src/fonts.js", "src/viewer.js",
+  "src/app.css", "src/theme.js", "src/main.js", "src/state.js", "src/util.js", "src/rpc.js", "src/fonts.js", "src/fontfiles.js", "src/fontmatch.js", "src/fontmetrics.js", "src/viewer.js",
   "src/organize.js", "src/sidebar.js", "src/pagetools.js", "src/fill.js", "src/geom.js", "src/comments.js", "src/numbering.js", "src/formfields.js", "src/xfdf.js", "src/formscan.js", "src/review.js", "src/viewtools.js", "src/bookmarks.js", "src/clipboard.js", "src/links.js", "src/pagesize.js", "src/doctools.js", "src/print.js", "src/recent.js", "src/compare.js", "src/diff.js", "src/xlsx.js", "src/pptx.js", "src/esign.js", "src/safe.js", "src/commands.js", "src/palette.js", "src/sigcheck.js", "src/rating.js",
   "src/einvoice.js",
   "src/typst.js",

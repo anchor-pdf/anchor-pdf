@@ -8,7 +8,7 @@ export default {
   "Add text": "Dodaj tekst",
   "Click on the page where you want to type.": "Kliknij na stronie w miejscu, w którym chcesz pisać.",
   "Edit text": "Edytuj tekst",
-  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. Beta: the replacement font can look slightly different.": "Kliknij wiersz tekstu dokumentu, aby go zmienić. Skany i zdjęcia wymagają najpierw Rozpoznania tekstu (OCR). Beta: zastępcza czcionka może wyglądać nieco inaczej.",
+  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. The line keeps the document's font when it has every letter you type; otherwise the closest open font is used.": "Kliknij wiersz tekstu dokumentu, aby go zmienić. Skany i zdjęcia wymagają najpierw Rozpoznania tekstu (OCR). Wiersz zachowuje czcionkę dokumentu, jeśli ma ona każdą wpisywaną literę; w przeciwnym razie używana jest najbardziej podobna wolna czcionka.",
   "Picture": "Obraz",
   "Drag to cover something with white. It only hides it: for private data use Redact.": "Przeciągnij, aby zakryć coś na biało. To tylko ukrywa: do danych prywatnych użyj Zaczernij.",
   "Comment": "Komentarz",
@@ -1768,4 +1768,7 @@ export default {
   "Open the Store page": "Otwórz stronę w Microsoft Store",
   "No thanks": "Nie, dziękuję",
   "Rate Anchor PDF": "Oceń Anchor PDF",
+  "Document font ({name})": "Czcionka dokumentu ({name})",
+  "Italic": "Kursywa",
+  "The document's own font lacks these letters: {letters}. This line uses the closest font that has them: {font}.": "W czcionce dokumentu brakuje tych liter: {letters}. Ten wiersz używa najbardziej podobnej czcionki, która je ma: {font}.",
 };

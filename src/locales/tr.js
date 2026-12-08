@@ -8,7 +8,7 @@ export default {
   "Add text": "Metin ekle",
   "Click on the page where you want to type.": "Sayfada yazmak istediğiniz yere tıklayın.",
   "Edit text": "Metni düzenle",
-  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. Beta: the replacement font can look slightly different.": "Değiştirmek için belgenin kendi metninden bir satıra tıklayın. Taramalar ve fotoğraflar için önce Aranabilir yap (OCR) kullanın. Beta: yerine gelen yazı tipi biraz farklı görünebilir.",
+  "Click a line of the document's own text to change it. Scans and photos need Searchable (OCR) first. The line keeps the document's font when it has every letter you type; otherwise the closest open font is used.": "Değiştirmek için belgenin kendi metninden bir satıra tıklayın. Taramalar ve fotoğraflar için önce Aranabilir yap (OCR) kullanın. Yazdığınız her harf belgenin yazı tipinde varsa satır o yazı tipini korur; yoksa en yakın açık yazı tipi kullanılır.",
   "Picture": "Resim",
   "Drag to cover something with white. It only hides it: for private data use Redact.": "Bir şeyi beyazla kapatmak için sürükleyin. Yalnızca gizler: özel veriler için Sansürle'yi kullanın.",
   "Comment": "Yorum",
@@ -1783,4 +1783,7 @@ export default {
   "Open the Store page": "Store sayfasını aç",
   "No thanks": "Hayır, teşekkürler",
   "Rate Anchor PDF": "Anchor PDF'yi puanla",
+  "Document font ({name})": "Belgenin yazı tipi ({name})",
+  "Italic": "İtalik",
+  "The document's own font lacks these letters: {letters}. This line uses the closest font that has them: {font}.": "Belgenin yazı tipinde şu harfler yok: {letters}. Bu satır, bunları içeren en yakın yazı tipini kullanıyor: {font}.",
 };
