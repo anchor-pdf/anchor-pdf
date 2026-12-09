@@ -155,7 +155,7 @@ window.addEventListener("storage", (e) => {
 // (at least 4.5 to 1 for text, light and dark) in app.css.
 const ACCENT_KEY = "anchor-pdf:accent";
 // The nine hues of the GNOME desktop, red first (the standard); each entry: id, name, colour in light mode, colour in dark mode.
-const ACCENTS = [["red", t("Red"), "#c8072d", "#ff8d8b"], ["green", t("Green"), "#1d6b47", "#5cc28f"], ["teal", t("Teal"), "#066e7e", "#41bcd2"], ["blue", t("Blue"), "#1d4ed8", "#7aa7ff"], ["purple", t("Purple"), "#6d28d9", "#b49cff"], ["rose", t("Rose"), "#bb1f74", "#f78bb9"], ["orange", t("Orange"), "#b53b09", "#ffa266"], ["yellow", t("Yellow"), "#7e5f03", "#fac332"], ["graphite", t("Graphite"), "#374151", "#c3cad5"]];
+const ACCENTS = [["red", t("Red"), "#d8160d", "#ff4c44"], ["green", t("Green"), "#1d6b47", "#5cc28f"], ["teal", t("Teal"), "#066e7e", "#41bcd2"], ["blue", t("Blue"), "#1d4ed8", "#7aa7ff"], ["purple", t("Purple"), "#6d28d9", "#b49cff"], ["rose", t("Rose"), "#bb1f74", "#f78bb9"], ["orange", t("Orange"), "#b53b09", "#ffa266"], ["yellow", t("Yellow"), "#7e5f03", "#fac332"], ["graphite", t("Graphite"), "#374151", "#c3cad5"]];
 // red is the standard colour (1.18; green before): only a colour chosen in Appearance is stored
 function accentChoice() { try { const v = localStorage.getItem(ACCENT_KEY); return ACCENTS.some((a) => a[0] === v) ? v : "red"; } catch { return "red"; } }
 function applyAccent() {

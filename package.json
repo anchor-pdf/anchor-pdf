@@ -1,6 +1,6 @@
 {
   "name": "anchor-pdf",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "description": "Free, open-source PDF tools that run entirely in your browser: edit, sign, merge, compress, redact, OCR and convert without uploading anything.",
   "private": true,
   "license": "AGPL-3.0-or-later",

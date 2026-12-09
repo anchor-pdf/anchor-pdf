@@ -2,17 +2,17 @@
 VOICE: a calm, precise workbench; it gets out of the way of the document.
 IDEA: a sheet of paper held safe at anchor: the page is the hero, tools sit at the edges.
 PICTURE: the open document itself, large and white, with your edits floating on it.
-COLOUR and TYPE: paper white, anchor red #c8072d for actions (other accent colours in Appearance), neutral greys,
+COLOUR and TYPE: paper white, anchor red #d8160d for actions (the app icon's #e8170e, as dark as text contrast needs) (other accent colours in Appearance), neutral greys,
 highlighter yellow #ffd400 as the one accent; system UI type.
 LAYOUT: a PDF viewer first. Tool rail left, page thumbnails and bookmarks beside it, pages centred,
 tool settings in a side panel on the right so the page stays in view; on phones the rail moves to the bottom.
 */
 :root {
   color-scheme: light dark;
-  --brand: light-dark(#c8072d, #ff8d8b);
-  --brand-strong: light-dark(#91021e, #ffc0bd);
-  --brand-soft: light-dark(#ffebe9, #462625);
-  --on-brand: light-dark(#ffffff, #1b0a09);
+  --brand: light-dark(#d8160d, #ff4c44);
+  --brand-strong: light-dark(#a0100a, #ff9d99);
+  --brand-soft: light-dark(#ffe9e8, #452221);
+  --on-brand: light-dark(#ffffff, #1d0807);
   --accent: #ffd400;
   --bg: light-dark(#efeff1, #121214);
   --panel: light-dark(#ffffff, #1b1b1f);
@@ -39,7 +39,7 @@ tool settings in a side panel on the right so the page stays in view; on phones 
 :root[data-accent="blue"] { --brand: light-dark(#1d4ed8, #7aa7ff); --brand-strong: light-dark(#1e3a8a, #a9c4ff); --brand-soft: light-dark(#e7eefc, #18264a); --on-brand: light-dark(#ffffff, #071228); }
 :root[data-accent="purple"] { --brand: light-dark(#6d28d9, #b49cff); --brand-strong: light-dark(#4c1d95, #cdbbff); --brand-soft: light-dark(#efe9fc, #2a1d4a); --on-brand: light-dark(#ffffff, #150a2e); }
 :root[data-accent="rose"] { --brand: light-dark(#bb1f74, #f78bb9); --brand-strong: light-dark(#8a0452, #ffbcd6); --brand-soft: light-dark(#ffeaf1, #442532); --on-brand: light-dark(#ffffff, #190a10); }
-:root[data-accent="red"] { --brand: light-dark(#c8072d, #ff8d8b); --brand-strong: light-dark(#91021e, #ffc0bd); --brand-soft: light-dark(#ffebe9, #462625); --on-brand: light-dark(#ffffff, #1b0a09); }
+:root[data-accent="red"] { --brand: light-dark(#d8160d, #ff4c44); --brand-strong: light-dark(#a0100a, #ff9d99); --brand-soft: light-dark(#ffe9e8, #452221); --on-brand: light-dark(#ffffff, #1d0807); }
 :root[data-accent="orange"] { --brand: light-dark(#b53b09, #ffa266); --brand-strong: light-dark(#7c2d12, #ffc29b); --brand-soft: light-dark(#fdece3, #43230f); --on-brand: light-dark(#ffffff, #2a1204); }
 :root[data-accent="yellow"] { --brand: light-dark(#7e5f03, #fac332); --brand-strong: light-dark(#5a4301, #f7cb68); --brand-soft: light-dark(#f9efdb, #3c2e0f); --on-brand: light-dark(#ffffff, #150e02); }
 :root[data-accent="graphite"] { --brand: light-dark(#374151, #c3cad5); --brand-strong: light-dark(#1f2937, #e2e6ec); --brand-soft: light-dark(#eceef1, #262b33); --on-brand: light-dark(#ffffff, #0f1216); }

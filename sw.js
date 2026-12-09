@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Offline support: keeps the app's own files in the browser's cache. It never sees your PDFs.
-const VERSION = "anchor-pdf-1.23.0";
+const VERSION = "anchor-pdf-1.24.0";
 // The PDF and OCR engines and the fonts (everything in vendor/ and fonts/) change far less often than the app.
 // They live in a cache of their own, named after a fingerprint of those files, so an app update does not
 // download them again. tests/offline.py checks that the fingerprint matches the files.
